@@ -1,0 +1,31 @@
+RAIL SAFAR - STAGE 2 (Godot 4.4.1)
+
+4.8 km safar, 4 station. Engine ko laal STOP board par rokiye (max 100 points).
+Pul par speed 50 se kam. Emergency brake par -20 points.
+
+SABSE AASAAN (Godot Editor):
+Godot 4.4.1 standard version install karein.
+project.godot import/open karein, F5 dabayein, phir Safar shuru karein.
+
+READY BROWSER BUILD:
+ZIP ko poori tarah extract karein. Is folder mein terminal kholein.
+Python installed hona chahiye. Command:
+  python -m http.server 8000 --directory web
+Agar python command na chale to python3 ya Windows par py use karein.
+Browser mein http://localhost:8000 kholein.
+index.html par double-click se game nahi chalega (browser security).
+Server band karne ke liye terminal mein Ctrl+C dabayein.
+
+Mobile par isi Wi-Fi ke PC ka server IP:8000 khol sakte hain.
+Lekin kuch mobile browsers audio ke liye HTTPS maang sakte hain.
+Permanent mobile play ke liye GitHub Pages HTTPS deployment behtar hai.
+
+CONTROLS:
+W/S: throttle notch + / - (0 se 5)
+Space hold: gentle brake | Shift+Space: firm brake
+E: emergency; train rukne ke baad E se release
+H: horn | C: cab/front/chase/side camera | P: pause
+Touch: bade on-screen buttons; brake daba kar rakhein.
+
+GitHub Pages setup aur license details README.md mein hain.
+Real train training ke liye nahi.
