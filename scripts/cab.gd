@@ -1,6 +1,6 @@
 class_name CabView
 extends Control
-## Driver's cab: windscreen frame, wipers, desk, gauges, levers and a signal repeater.
+## Driver's cab: windscreen frame, wipers, desk, gauges and levers.
 
 var speed_kmh: float = 0.0
 var limit_kmh: int = 90
@@ -8,8 +8,6 @@ var dial_max: int = 120
 var notch: int = 0
 var brake_level: int = 0
 var brake_effort: float = 0.0 # 0..1
-var signal_aspect: int = -1 # -1 none in sight, 0 red, 1 yellow, 2 green
-var signal_metres: float = 0.0
 var next_name: String = ""
 var next_metres: float = 0.0
 var horn_on: bool = false
@@ -71,7 +69,6 @@ func _draw() -> void:
 	_lever(Vector2(w * 0.5 + radius * 3.6, cy), radius, brake_level / 2.0, ["CHHODA", "BRAKE", "TEZ"][brake_level], Color("c8372b"), fs)
 	# Side panels, only where the screen is wide enough.
 	if w * 0.5 - radius * 4.5 > radius * 1.7:
-		_signal_box(Rect2(w * 0.5 - radius * 6.3, cy - radius * 0.85, radius * 1.8, radius * 1.7), fs)
 		_route_box(Rect2(w * 0.5 + radius * 4.5, cy - radius * 0.85, radius * 2.4, radius * 1.7), fs)
 	if night:
 		draw_rect(Rect2(0, desk, w, h - desk), Color(0.0, 0.02, 0.06, 0.3))
@@ -103,16 +100,6 @@ func _lever(at: Vector2, radius: float, amount: float, caption: String, color: C
 	draw_circle(knob, radius * 0.22, color)
 	draw_circle(knob + Vector2(-radius * 0.06, -radius * 0.06), radius * 0.07, color.lightened(0.5))
 	_text(base + Vector2(0, radius * 0.38), caption, fs, Color("e8eef0"))
-
-func _signal_box(box: Rect2, fs: int) -> void:
-	draw_rect(box, Color("14181a"))
-	draw_rect(box, EDGE, false, 2.0)
-	var colours: Array = [Color("ff2a1f"), Color("ffc21a"), Color("2dff62")]
-	var r: float = box.size.x * 0.12
-	for i in range(3):
-		var p := Vector2(box.position.x + box.size.x * (0.22 + i * 0.28), box.position.y + box.size.y * 0.38)
-		draw_circle(p, r, colours[i] if i == signal_aspect else Color("2b3134"))
-	_text(Vector2(box.get_center().x, box.position.y + box.size.y * 0.75), "SIGNAL %d m" % int(signal_metres) if signal_aspect >= 0 else "SIGNAL --", fs, Color("e8eef0"))
 
 func _route_box(box: Rect2, fs: int) -> void:
 	draw_rect(box, Color("0d2418"))

@@ -508,6 +508,7 @@ func _process(delta: float) -> void:
 	place_train(shown)
 	update_camera(shown, delta)
 	lineside.animate(delta)
+	lineside.scale_halos(camera.global_position)
 
 ## Where the locomotive or a coach at distance d sits: on the chosen line, turned along it.
 func track_pose(d: float) -> Transform3D:
@@ -625,10 +626,6 @@ func update_hud() -> void:
 		junction_buttons[1].text = ("[ SET ]  " if branch == 0 else "") + "MAIN LINE [D] >"
 	cab.visible = camera_mode == 0
 	if cab.visible:
-		var i: int = next_signal()
-		var in_sight: bool = i >= 0 and Route.SIGNALS[i]["at"] - train.distance <= sight()
-		cab.signal_aspect = aspect(i) if in_sight else -1
-		cab.signal_metres = Route.SIGNALS[i]["at"] - train.distance if in_sight else 0.0
 		if next_station < stations.size():
 			cab.next_name = stations[next_station]["name"]
 			cab.next_metres = maxf(0.0, stations[next_station]["at"] - train.distance)
