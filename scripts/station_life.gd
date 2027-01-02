@@ -11,6 +11,8 @@ var flag_arm: Node3D
 var waving: bool = false
 var wave_from: float = 0.0
 var clock: float = 0.0
+var vendor: Node3D
+var vendor_from: float = 0.0
 
 func _ready() -> void:
 	guard = _person(Color("f2f2ee"), Color("1d2a44"))
@@ -21,6 +23,9 @@ func _ready() -> void:
 	G.box(flag_arm, Vector3(0.45, 0, 0), Vector3(0.9, 0.08, 0.08), Color("6b4a2e"))
 	G.box(flag_arm, Vector3(0.95, 0.24, 0), Vector3(0.65, 0.48, 0.04), Color.WHITE, G.glow(Color("1fd15a")))
 	guard.visible = false
+	vendor = _person(Color("e8862a"), Color("d8d0c0"))
+	G.box(vendor, Vector3(0.38, 0.85, 0), Vector3(0.26, 0.34, 0.26), Color("b9c0c4")) # kettle
+	vendor.visible = false
 
 ## A small figure whose feet are at the node's origin.
 func _person(shirt: Color, legs: Color) -> Node3D:
@@ -38,6 +43,8 @@ func reset() -> void:
 	waving = false
 	if guard:
 		guard.visible = false
+	if vendor:
+		vendor.visible = false
 
 ## Places the guard on the platform just ahead of where the engine has stopped.
 func post_guard(platform_x: float, train_distance: float) -> void:
@@ -55,6 +62,9 @@ func board(platform_x: float, train_distance: float, car_offsets: Array, passeng
 	post_guard(platform_x, train_distance)
 	if not passengers:
 		return
+	vendor_from = -train_distance + 6.0
+	vendor.position = Vector3(platform_x - 2.9, 1.08, vendor_from)
+	vendor.visible = true
 	var shirts: Array = [Color("c2453a"), Color("2f6fb0"), Color("e0a02c"), Color("3d8a5b"), Color("ece7da"), Color("8b4f96")]
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(train_distance)
@@ -82,6 +92,9 @@ func animate(delta: float, train_distance: float) -> void:
 			node.visible = clock > p["delay"]
 		else:
 			node.visible = t < 1.0 # gone once aboard
+	if vendor.visible: # strolls along the windows
+		vendor.position.z = vendor_from + minf(clock, 20.0) * 1.3
+		vendor.rotation.y = -PI / 2.0
 	if guard.visible:
 		flag_arm.rotation.z = 0.9 + sin(clock * 7.0) * 0.45 if waving else -1.2
 		if waving and train_distance > wave_from + 60.0:

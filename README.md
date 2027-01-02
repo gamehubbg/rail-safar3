@@ -68,3 +68,9 @@ No downloaded art, music, models or textures are used.
 - Passengers get off and on at stops, and a guard waves a green flag to send the train off.
 - New engine and horn sounds, a bridge rumble and the sound of trains passing. Everything is still generated in code.
 - Three times a journey a cow or a tractor is on the line. Sound the horn (+20); the tractor is slow, so brake too. Reaching it costs 75.
+
+## Update: tunnel, bends, announcements and a route map
+
+- The hill line now bends twice and runs through a 350 m tunnel.
+- Hindi station announcements and a tea seller, spoken by the browser's speech voice (silent if the device has no Hindi voice).
+- A route map at the top shows stations, both lines, signals, gates, obstacles and the train.

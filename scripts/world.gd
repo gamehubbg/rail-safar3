@@ -37,6 +37,7 @@ static func build(root: Node3D) -> void:
 		G.bake(node)
 	_junction(root)
 	_hill_line(root)
+	_tunnel(root)
 
 static func _end() -> float:
 	return Route.length() + AHEAD
@@ -61,6 +62,9 @@ static func _clear_of_station(x: float, z: float) -> bool:
 ## False where a tree or tuft would stand on one of the lines.
 static func _clear_of_lines(x: float, z: float, margin: float) -> bool:
 	var d: float = -z - FRONT
+	# Nothing grows inside the ridge over the tunnel.
+	if d > Route.TUNNEL_FROM - 10.0 and d < Route.TUNNEL_TO + 10.0 and absf(x - Route.lateral(d, 1)) < 17.0:
+		return false
 	if absf(x - Route.UP_LINE_X) < margin:
 		return false
 	if d > Route.LOCAL_FROM - 150.0 and d < Route.LOCAL_TO + 100.0 and absf(x - Route.LOCAL_LINE_X) < margin:
@@ -197,6 +201,62 @@ static func _junction(root: Node3D) -> void:
 	_board(post, Vector3(-5.0, 3.0, board), "KISHANPUR JN", 0.3)
 	_board(post, Vector3(-5.0, 1.8, board), "PAHADI < | > MAIN", 0.3)
 
+## A tunnel through a ridge, following the bend in 10 m pieces.
+static func _tunnel(root: Node3D) -> void:
+	var lining: Material = G.material(Color("3a342e"), 1.0)
+	var earth: Material = G.material(Color("5f7350"), 1.0)
+	var stone: Material = G.surface(Color("6d675f"), Color("a49c90"), 0.1, 4.0)
+	var block: Node3D = null
+	var d: float = Route.TUNNEL_FROM
+	var count: int = 0
+	while d < Route.TUNNEL_TO:
+		if count % 8 == 0:
+			if block:
+				G.bake(block)
+			block = Node3D.new()
+			root.add_child(block)
+		var from := Vector3(Route.lateral(d, 1), 0, -d - FRONT)
+		var to := Vector3(Route.lateral(d + 10.0, 1), 0, -d - 10.0 - FRONT)
+		var piece := Node3D.new()
+		piece.position = (from + to) / 2.0
+		piece.rotation.y = atan2(from.x - to.x, from.z - to.z)
+		block.add_child(piece)
+		var run: float = from.distance_to(to) + 0.6
+		for side in [-1.0, 1.0]:
+			G.box(piece, Vector3(side * 4.4, 3.7, 0), Vector3(1.0, 8.0, run), Color.WHITE, lining)
+			G.box(piece, Vector3(side * 8.9, 3.7, 0), Vector3(8.0, 8.0, run), Color.WHITE, earth)
+		G.box(piece, Vector3(0, 8.0, 0), Vector3(9.8, 0.8, run), Color.WHITE, lining)
+		var ridge := PrismMesh.new()
+		ridge.size = Vector3(26.0, 9.0, run)
+		G.instance(piece, ridge, Vector3(0, 12.8, 0), earth)
+		if count % 2 == 0:
+			G.box(piece, Vector3(-3.85, 4.6, 0), Vector3(0.1, 0.35, 0.9), Color.WHITE, G.glow(Color("ffd27a")))
+		# Stone faces round both mouths.
+		if count == 0 or d + 10.0 >= Route.TUNNEL_TO:
+			var face: float = run / 2.0 * (1.0 if count == 0 else -1.0)
+			for side in [-1.0, 1.0]:
+				G.box(piece, Vector3(side * 6.0, 4.2, face), Vector3(4.2, 9.0, 0.8), Color.WHITE, stone)
+			G.box(piece, Vector3(0, 9.0, face), Vector3(16.2, 2.6, 0.9), Color.WHITE, stone)
+		d += 10.0
+		count += 1
+	G.bake(block)
+	# Rounded summits over the ridge, kept clear of the bore so that it reads as a mountain.
+	var mound := SphereMesh.new()
+	mound.radius = 1.0
+	mound.height = 2.0
+	mound.radial_segments = 11
+	mound.rings = 6
+	var peaks: Array = []
+	var at: float = Route.TUNNEL_FROM + 45.0
+	while at < Route.TUNNEL_TO - 30.0:
+		var bx: float = Route.lateral(at, 1)
+		var z: float = -at - FRONT
+		peaks.append(Transform3D(Basis.IDENTITY.scaled(Vector3(15, 12, 34)), Vector3(bx, 21.0 + rng.randf_range(0.0, 5.0), z)))
+		for side in [-1.0, 1.0]:
+			peaks.append(Transform3D(Basis.IDENTITY.scaled(Vector3(14, rng.randf_range(15, 22), 34)), Vector3(bx + side * 20.0, 0, z)))
+		at += 55.0
+	G.scatter(root, mound, peaks, G.material(Color("55694a"), 1.0))
+
 ## Rocky hillsides along the hill line.
 static func _hill_line(root: Node3D) -> void:
 	var rock := SphereMesh.new()
@@ -209,11 +269,15 @@ static func _hill_line(root: Node3D) -> void:
 	var d: float = Route.DIVERGED
 	while d < Route.CONVERGE:
 		var z: float = -d - FRONT
+		var bx: float = Route.lateral(d, 1)
+		if d > Route.TUNNEL_FROM - 60.0 and d < Route.TUNNEL_TO + 60.0:
+			d += 45.0
+			continue
 		var size := Vector3(rng.randf_range(12, 22), rng.randf_range(9, 20), rng.randf_range(20, 34))
-		big.append(Transform3D(Basis.IDENTITY.scaled(size), Vector3(Route.BRANCH_X - size.x - rng.randf_range(16, 30), -2, z)))
+		big.append(Transform3D(Basis.IDENTITY.scaled(size), Vector3(bx - size.x - rng.randf_range(16, 30), -2, z)))
 		for i in range(4):
 			var s: float = rng.randf_range(0.4, 1.4)
-			var x: float = Route.BRANCH_X + (rng.randf_range(5, 10) if i % 2 == 0 else -rng.randf_range(5, 14))
+			var x: float = Route.lateral(d + i * 9.0, 1) + (rng.randf_range(5, 10) if i % 2 == 0 else -rng.randf_range(5, 14))
 			if _clear_of_station(x, z - i * 9.0):
 				small.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s * 1.4, s, s)), Vector3(x, 0, z - i * 9.0)))
 		d += 45.0
@@ -237,7 +301,7 @@ static func _overhead_wires(root: Node3D) -> void:
 			arms.append(Transform3D(Basis(Vector3.BACK, -0.45), Vector3(2.0, 6.15, z)))
 			arms.append(Transform3D(Basis.IDENTITY, Vector3(5.4, 6.9, z)))
 		var d: float = -z - FRONT
-		if d > Route.JUNCTION + 100.0 and d < Route.MERGED - 100.0:
+		if d > Route.JUNCTION + 100.0 and d < Route.MERGED - 100.0 and not Route.in_tunnel(d, 1):
 			var bx: float = Route.lateral(d, 1)
 			masts.append(Transform3D(Basis.IDENTITY, Vector3(bx + 3.6, 3.5, z)))
 			arms.append(Transform3D(Basis.IDENTITY, Vector3(bx + 1.8, 6.9, z)))

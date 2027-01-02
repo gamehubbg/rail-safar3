@@ -41,6 +41,22 @@ func _process(_delta: float) -> bool:
 	train.distance = Route.CROSSINGS[0] + 1.0
 	game.update_lineside(step)
 	assert(game.score == 200 - Route.RED_PENALTY - Route.HORN_PENALTY)
+	# The hill line bends, but is straight at its station, and the tunnel is only on it.
+	assert(Route.lateral(6400.0, 1) < Route.BRANCH_X - 10.0 and Route.lateral(7000.0, 1) == Route.BRANCH_X and Route.lateral(6400.0, 0) == 0.0)
+	assert(Route.in_tunnel(6400.0, 1) and not Route.in_tunnel(6400.0, 0))
+	# Announcements: on the way in, on arrival, then the tea seller.
+	game.reset_game()
+	game.start_journey()
+	game.announcer.spoken.clear()
+	train.distance = 1000.0
+	game.update_announcements(step)
+	game.update_announcements(step)
+	assert(game.announcer.spoken.size() == 1 and "सीतापुर" in game.announcer.spoken[0])
+	train.distance = 1400.0
+	game.update_journey(step)
+	for i in range(60):
+		game.update_announcements(step)
+	assert(game.announcer.spoken.size() == 3 and "चाय" in game.announcer.spoken[2])
 	# An obstacle left on the line stops the train and costs points; the horn clears a cow.
 	game.reset_game()
 	game.start_journey()
@@ -71,7 +87,7 @@ func _process(_delta: float) -> bool:
 	game.continue_journey()
 	assert(game.level == 2 and game.stations[game.next_station]["name"] == "SHIVNAGAR")
 	game.place_train(6500.0)
-	assert(game.cars[0][0].position.x == Route.BRANCH_X)
+	assert(is_equal_approx(game.cars[0][0].position.x, Route.lateral(6500.0, 1)) and game.cars[0][0].position.x < Route.BRANCH_X)
 	game.reset_game()
 	DirAccess.remove_absolute(SaveData.path)
 	assert(game.score == 0 and game.next_station == 1 and train.distance == 0 and not game.finished)

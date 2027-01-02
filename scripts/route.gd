@@ -4,14 +4,14 @@ extends RefCounted
 
 # branch: -1 served by both routes, 0 main line, 1 hill line. express: the express stops here.
 const ALL_STATIONS: Array = [
-	{"name": "RAMPUR", "at": 0.0, "branch": -1, "express": true},
-	{"name": "SITAPUR", "at": 1400.0, "branch": -1, "express": false},
-	{"name": "DEVGARH", "at": 3200.0, "branch": -1, "express": true},
-	{"name": "CHANDAN NAGAR", "at": 4800.0, "branch": -1, "express": false},
-	{"name": "NADIPUR", "at": 7000.0, "branch": 0, "express": true},
-	{"name": "PAHADPUR", "at": 7000.0, "branch": 1, "express": true},
-	{"name": "SHIVNAGAR", "at": 8800.0, "branch": -1, "express": false},
-	{"name": "MAHANAGAR", "at": 10400.0, "branch": -1, "express": true},
+	{"name": "RAMPUR", "hi": "रामपुर", "at": 0.0, "branch": -1, "express": true},
+	{"name": "SITAPUR", "hi": "सीतापुर", "at": 1400.0, "branch": -1, "express": false},
+	{"name": "DEVGARH", "hi": "देवगढ़", "at": 3200.0, "branch": -1, "express": true},
+	{"name": "CHANDAN NAGAR", "hi": "चंदन नगर", "at": 4800.0, "branch": -1, "express": false},
+	{"name": "NADIPUR", "hi": "नदीपुर", "at": 7000.0, "branch": 0, "express": true},
+	{"name": "PAHADPUR", "hi": "पहाड़पुर", "at": 7000.0, "branch": 1, "express": true},
+	{"name": "SHIVNAGAR", "hi": "शिवनगर", "at": 8800.0, "branch": -1, "express": false},
+	{"name": "MAHANAGAR", "hi": "महानगर", "at": 10400.0, "branch": -1, "express": true},
 ]
 const LEVELS: Array = [
 	{"name": "PASSENGER", "config": "res://resources/default_train.tres", "limit": 90, "bridge": 50, "hill": 60},
@@ -25,6 +25,10 @@ const CONVERGE: float = 7900.0
 const MERGED: float = 8300.0
 const BRANCH_X: float = -32.0
 const HILL_BONUS: int = 50
+# Bends on the hill line as [from, to, how far it swings out]; the station between them is straight.
+const BENDS: Array = [[5950.0, 6850.0, 22.0], [7100.0, 7850.0, 16.0]]
+const TUNNEL_FROM: float = 6250.0
+const TUNNEL_TO: float = 6600.0
 # The second line runs beside ours for the whole route; a third line has a local train.
 const UP_LINE_X: float = 6.5
 const LOCAL_LINE_X: float = 12.5
@@ -69,7 +73,14 @@ static func stops(level: int, branch: int) -> Array:
 static func lateral(d: float, branch: int) -> float:
 	if branch != 1:
 		return 0.0
-	return BRANCH_X * (smoothstep(JUNCTION, DIVERGED, d) - smoothstep(CONVERGE, MERGED, d))
+	var x: float = BRANCH_X * (smoothstep(JUNCTION, DIVERGED, d) - smoothstep(CONVERGE, MERGED, d))
+	for bend in BENDS:
+		if d > bend[0] and d < bend[1]:
+			x -= bend[2] * pow(sin(PI * (d - bend[0]) / (bend[1] - bend[0])), 2.0)
+	return x
+
+static func in_tunnel(d: float, branch: int) -> bool:
+	return branch == 1 and d > TUNNEL_FROM and d < TUNNEL_TO
 
 static func speed_limit(distance: float, level: int = 0, branch: int = 0, train_length: float = 100.0) -> int:
 	var info: Dictionary = LEVELS[level]

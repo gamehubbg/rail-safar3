@@ -11,7 +11,6 @@ var cab: CabView
 var hud: Label
 var station_label: Label
 var message: Label
-var progress: ProgressBar
 var pause_button: Button
 var emergency_button: Button
 var overlay: PanelContainer
@@ -57,6 +56,11 @@ var cars: Array = []
 var traffic: Traffic
 var obstacles: Obstacles
 var life: StationLife
+var announcer: Announcer
+var route_map: RouteMap
+var announced: int = -1
+var chai_wait: float = 0.0
+var tunnel_dark: float = 0.0
 var hill_paid: bool = false
 var horn_timer: float = 0.0
 var level_buttons: Array = []
@@ -83,6 +87,8 @@ func _ready() -> void:
 	obstacles.reset()
 	life = StationLife.new()
 	add_child(life)
+	announcer = Announcer.new()
+	add_child(announcer)
 	headlight = SpotLight3D.new()
 	headlight.position = Vector3(0, 4.0, -8.0)
 	headlight.rotation_degrees.x = -4.0
@@ -205,11 +211,10 @@ func build_ui() -> void:
 	journey.add_child(column)
 	station_label = label(column, 14 if short_screen or compact else 20, Color("ffd766"))
 	station_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	progress = ProgressBar.new()
-	progress.max_value = Route.length()
-	progress.show_percentage = false
-	progress.custom_minimum_size = Vector2(0, 8)
-	column.add_child(progress)
+	route_map = RouteMap.new()
+	route_map.names = not (compact or short_screen)
+	route_map.custom_minimum_size = Vector2(0, 40 if route_map.names else 24)
+	column.add_child(route_map)
 	var toolbar := GridContainer.new()
 	toolbar.columns = 3 if compact else 5
 	top.add_child(toolbar)
@@ -549,9 +554,12 @@ func _physics_process(delta: float) -> void:
 	if train.active:
 		update_journey(delta)
 	sound.update(train, delta)
+	if not train.active:
+		sound.crowd_on(false)
 	if train.active:
 		var length: float = TrainModel.length(cars)
 		var on_bridge: bool = train.distance > Route.BRIDGE_START and train.distance < Route.BRIDGE_END + length
+		sound.crowd_on(level != 2 and boarding > 0.0)
 		sound.ambience(train.speed, on_bridge, traffic.nearness(train.distance, length))
 		if traffic.approaching(train.distance):
 			sound.far_horn.play()
@@ -566,6 +574,7 @@ func _process(delta: float) -> void:
 	# Draw the train between the last two physics steps so motion has no stutter.
 	var shown: float = lerpf(previous_distance, train.distance, Engine.get_physics_interpolation_fraction())
 	place_train(shown)
+	update_tunnel(shown, delta)
 	update_camera(shown, delta)
 	lineside.animate(delta)
 	if train.active:
@@ -576,6 +585,18 @@ func _process(delta: float) -> void:
 func track_pose(d: float) -> Transform3D:
 	var heading: float = atan2(Route.lateral(d - 5.0, branch) - Route.lateral(d + 5.0, branch), 10.0)
 	return Transform3D(Basis(Vector3.UP, heading), Vector3(Route.lateral(d, branch), 0, -d))
+
+## Inside the tunnel the daylight fades and the headlight comes on.
+func update_tunnel(d: float, delta: float) -> void:
+	var goal: float = 1.0 if Route.in_tunnel(d, branch) else 0.0
+	var before: float = tunnel_dark
+	tunnel_dark = move_toward(tunnel_dark, goal, delta * 2.0)
+	if tunnel_dark == before:
+		return
+	var look: Dictionary = DayNight.LOOKS[time_of_day]
+	RailWorld.env_ref.ambient_light_energy = lerpf(look["energy"], 0.22, tunnel_dark)
+	RailWorld.sun_ref.light_energy = lerpf(look["power"], 0.05, tunnel_dark)
+	headlight.visible = look["glow"] or tunnel_dark > 0.3
 
 func place_train(d: float) -> void:
 	for car in cars:
@@ -608,6 +629,7 @@ func update_journey(delta: float) -> void:
 		emergency_counted = false
 	update_lineside(delta)
 	update_obstacles(delta)
+	update_announcements(delta)
 	if next_station >= stations.size():
 		return
 	var station: Dictionary = stations[next_station]
@@ -628,6 +650,9 @@ func arrive(error: float) -> void:
 	boarding = Route.BOARDING_SECONDS
 	var here: Dictionary = stations[next_station]
 	life.board(Route.lateral(here["at"], here["branch"]), train.distance, cars.map(func(c): return c[1]), level != 2)
+	if level != 2:
+		announcer.speak("%s स्टेशन पर आपका स्वागत है।" % here["hi"])
+		chai_wait = 0.5
 	advance()
 	if not finished:
 		SaveData.write("checkpoint", {"level": level, "branch": branch, "next": next_station, "score": score, "distance": train.distance, "elapsed": train.elapsed})
@@ -661,7 +686,7 @@ func update_hud() -> void:
 	var brake_name: String = "EMERGENCY" if train.emergency else ["-", "Brake", "Tez"][train.brake]
 	hud.text = "%d km/h   (limit %d)\nNotch %d/5  |  %s\nScore %d  |  %02d:%02d" % [kmh, limit, train.throttle, brake_name, score, int(train.elapsed) / 60, int(train.elapsed) % 60]
 	hud.add_theme_color_override("font_color", Color("ff8370") if kmh > limit + 2 else Color.WHITE)
-	progress.value = train.distance
+	update_map()
 	var hint: String = ""
 	if next_station < stations.size():
 		var station: Dictionary = stations[next_station]
@@ -690,7 +715,7 @@ func update_hud() -> void:
 	emergency_button.text = "RELEASE [E]\nrukne ke baad" if train.emergency else "EMERGENCY\n[E]"
 	junction_row.visible = junction_open()
 	if junction_row.visible:
-		junction_buttons[0].text = ("[ SET ]  " if branch == 1 else "") + "< PAHADI LINE [A]"
+		junction_buttons[0].text = ("[ SET ]  " if branch == 1 else "") + "< PAHADI + SURANG [A]"
 		junction_buttons[1].text = ("[ SET ]  " if branch == 0 else "") + "MAIN LINE [D] >"
 	cab.visible = camera_mode == 0
 	if cab.visible:
@@ -731,6 +756,36 @@ func crossing_hint() -> String:
 			return "Aage phatak hai: horn bajaiye [H]"
 	return ""
 
+func update_map() -> void:
+	route_map.stations = stations
+	route_map.branch = branch
+	route_map.distance = train.distance
+	var marks: Array = []
+	for i in range(Route.SIGNALS.size()):
+		if not signal_done[i]:
+			var near: bool = Route.SIGNALS[i]["at"] - train.distance <= sight()
+			var colour: Color = [Color("ff2a1f"), Color("ffc21a"), Color("2dff62")][aspect(i)]
+			marks.append([Route.SIGNALS[i]["at"], colour if near else Color("5b6b72")])
+	route_map.signals = marks
+	var item: Dictionary = obstacles.current()
+	route_map.obstacle_at = -1.0 if item.is_empty() else item["at"]
+	route_map.queue_redraw()
+
+## "Train is arriving" once per station, 450 m out; the tea seller calls while it stands.
+func update_announcements(delta: float) -> void:
+	if next_station < stations.size() and next_station != announced:
+		var station: Dictionary = stations[next_station]
+		var left: float = station["at"] - train.distance
+		if left < 450.0 and left > 100.0:
+			announced = next_station
+			if level != 2:
+				sound.chime.play()
+				announcer.speak("यात्रीगण कृपया ध्यान दें। %s गाड़ी थोड़ी ही देर में %s स्टेशन पर पहुँचेगी।" % [["पैसेंजर", "एक्सप्रेस", "माल"][level], station["hi"]])
+	if chai_wait > 0.0:
+		chai_wait -= delta
+		if chai_wait <= 0.0:
+			announcer.speak("चाय! चाय! गरम चाय!", 1.35, 1.15)
+
 func update_camera(distance: float = -1.0, delta: float = -1.0) -> void:
 	var z: float = -(train.distance if distance < 0.0 else distance)
 	var position_goal: Vector3
@@ -750,6 +805,10 @@ func update_camera(distance: float = -1.0, delta: float = -1.0) -> void:
 		3: # Side view
 			position_goal = Vector3(14, 4.2, 10)
 			look_goal = Vector3(0, 2.5, 10)
+	# There is no room outside the train in the tunnel: look along it instead.
+	if camera_mode != 0 and Route.in_tunnel(-z, branch):
+		position_goal = Vector3(1.6, 4.6, -17) if camera_mode == 1 else Vector3(0, 5.9, 22)
+		look_goal = Vector3(0, 2.4, 4) if camera_mode == 1 else Vector3(0, 3.0, -8)
 	# Glide between outside views; cut straight to and from the cab.
 	if delta < 0.0 or view_mode < 0 or camera_mode == 0 or view_mode == 0:
 		view_offset = position_goal
@@ -771,6 +830,8 @@ func toggle_pause() -> void:
 	if overlay.visible:
 		return
 	train.active = not train.active
+	if not train.active:
+		announcer.hush()
 	pause_button.text = "PAUSE [P]" if train.active else "RESUME [P]"
 	if not train.active:
 		train.set_brake(0)
@@ -797,6 +858,12 @@ func reset_state() -> void:
 	obstacles.reset()
 	life.reset()
 	sound.ring(false)
+	sound.crowd_on(false)
+	announcer.hush()
+	announced = -1
+	chai_wait = 0.0
+	tunnel_dark = 0.0
+	apply_settings()
 	pause_button.text = "PAUSE [P]"
 
 func reset_game() -> void:

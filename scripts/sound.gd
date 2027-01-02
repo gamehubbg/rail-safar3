@@ -13,6 +13,7 @@ var bell: AudioStreamPlayer
 var bridge: AudioStreamPlayer
 var passing: AudioStreamPlayer
 var moo: AudioStreamPlayer
+var crowd: AudioStreamPlayer
 var travelled: float = 0.0
 
 func _ready() -> void:
@@ -60,6 +61,18 @@ func _ready() -> void:
 		var pitch: float = 150.0 - t * 35.0
 		var shape: float = minf(t * 6.0, 1.0) * minf((1.4 - t) * 3.0, 1.0)
 		return (sin(TAU * pitch * t) + sin(TAU * pitch * 2.0 * t) * 0.5 + sin(TAU * pitch * 3.0 * t) * 0.25) * 0.3 * shape), -6.0)
+
+func crowd_on(on: bool) -> void:
+	if crowd == null: # a murmur of many voices
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 11
+		var state: Array = [0.0, 0.0]
+		crowd = _player(_wave(3.0, func(t: float) -> float:
+			state[0] = lerpf(state[0], rng.randf_range(-1.0, 1.0), 0.18)
+			state[1] = lerpf(state[1], state[0], 0.18)
+			var swell: float = 0.6 + 0.25 * sin(TAU * 2.0 * t) + 0.15 * sin(TAU * 5.0 * t + 1.0)
+			return (state[0] - state[1]) * 1.6 * swell, true), -12.0)
+	_loop(crowd, on)
 
 func _air_horn(t: float, seconds: float, notes: Array) -> float:
 	var envelope: float = minf(t * 9.0, 1.0) * minf((seconds - t) * 4.0, 1.0)

@@ -5,7 +5,7 @@ extends Node3D
 const G = preload("res://scripts/geometry.gd")
 const COW: int = 0
 const TRACTOR: int = 1
-const SLOTS: Array = [1900.0, 4450.0, 6300.0, 7900.0, 9950.0]
+const SLOTS: Array = [1900.0, 4450.0, 6720.0, 7900.0, 9950.0]
 const PER_JOURNEY: int = 3
 const COW_SECONDS: float = 4.0
 const CLEAR_POINTS: int = 20
