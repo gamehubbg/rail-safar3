@@ -6,11 +6,46 @@ const G = preload("res://scripts/geometry.gd")
 const COACHES: int = 6
 const PITCH: float = 14.0
 
-static func build(parent: Node3D) -> void:
-	_locomotive(parent)
-	for i in range(COACHES):
-		_coach(parent, 14.2 + i * PITCH)
-	G.bake(parent)
+## Builds a train under `parent`: one node per vehicle so that each can follow the track.
+## Returns [node, distance behind the locomotive origin] pairs. kind: 0 passenger, 1 express, 2 goods.
+static func build(parent: Node3D, kind: int = 0) -> Array:
+	var cars: Array = []
+	var loco := Node3D.new()
+	parent.add_child(loco)
+	_locomotive(loco, kind)
+	G.bake(loco)
+	cars.append([loco, 0.0])
+	var count: int = [6, 8, 12][kind]
+	for i in range(count):
+		var offset: float = 13.0 + i * 11.0 if kind == 2 else 14.2 + i * PITCH
+		var car := Node3D.new()
+		car.position.z = offset
+		parent.add_child(car)
+		if kind == 2:
+			_wagon(car, i)
+		else:
+			_coach(car, 0.0, kind)
+		G.bake(car)
+		cars.append([car, offset])
+	return cars
+
+static func length(cars: Array) -> float:
+	return cars[-1][1] + 8.0
+
+static func _wagon(parent: Node3D, index: int) -> void:
+	var colours: Array = [Color("7a3b24"), Color("5a4a3a"), Color("8a5a1f")]
+	var body: Material = G.material(colours[index % 3], 0.75, 0.2)
+	var rib: Material = G.material(colours[index % 3].darkened(0.3), 0.75, 0.2)
+	var dark: Material = G.material(Color("17191b"), 0.6, 0.3)
+	G.box(parent, Vector3(0, 1.35, 0), Vector3(2.8, 0.3, 10.0), Color.BLACK, dark)
+	G.box(parent, Vector3(0, 2.55, 0), Vector3(2.9, 2.1, 9.6), Color.BLACK, body)
+	for side in [-1.47, 1.47]:
+		for i in range(7):
+			G.box(parent, Vector3(side, 2.55, -4.5 + i * 1.5), Vector3(0.06, 2.1, 0.14), Color.BLACK, rib)
+	G.box(parent, Vector3(0, 3.65, 0), Vector3(2.6, 0.12, 9.3), Color.BLACK, G.material(Color("22201e"), 1.0))
+	G.box(parent, Vector3(0, 1.3, -5.4), Vector3(0.3, 0.2, 1.0), Color.BLACK, dark)
+	_bogie(parent, -3.4, 2)
+	_bogie(parent, 3.4, 2)
 
 static func _bogie(parent: Node3D, z: float, axles: int) -> void:
 	var dark: Material = G.material(Color("191c1e"), 0.6, 0.4)
@@ -26,8 +61,8 @@ static func _bogie(parent: Node3D, z: float, axles: int) -> void:
 		for x in [-1.12, 1.12]:
 			G.box(parent, Vector3(x, 0.9, az), Vector3(0.14, 0.34, 0.5), Color.BLACK, dark)
 
-static func _locomotive(parent: Node3D) -> void:
-	var red: Material = G.material(Color("a3231c"), 0.4, 0.2)
+static func _locomotive(parent: Node3D, kind: int) -> void:
+	var red: Material = G.material([Color("a3231c"), Color("d9661c"), Color("1f5c46")][kind], 0.4, 0.2)
 	var cream: Material = G.material(Color("eadcae"), 0.45, 0.1)
 	var yellow: Material = G.material(Color("f2b81d"), 0.45, 0.1)
 	var grey: Material = G.material(Color("51585c"), 0.55, 0.4)
@@ -77,12 +112,13 @@ static func _locomotive(parent: Node3D) -> void:
 	_bogie(parent, -4.2, 3)
 	_bogie(parent, 4.4, 3)
 
-static func _coach(parent: Node3D, z: float) -> void:
-	var blue: Material = G.material(Color("1d4f8b"), 0.4, 0.2)
-	var light: Material = G.material(Color("a9cbe3"), 0.45, 0.1)
+static func _coach(parent: Node3D, z: float, kind: int) -> void:
+	var blue: Material = G.material(Color("8f1f2a") if kind == 1 else Color("1d4f8b"), 0.4, 0.2)
+	var light: Material = G.material(Color("d9d5cc") if kind == 1 else Color("a9cbe3"), 0.45, 0.1)
 	var roof: Material = G.material(Color("8d9598"), 0.5, 0.5)
 	var dark: Material = G.material(Color("17191b"), 0.6, 0.3)
 	var glass: Material = G.material(Color("16262e"), 0.08, 0.6)
+	var pane: Material = G.window()
 	G.box(parent, Vector3(0, 2.55, z), Vector3(3.0, 2.3, 13.2), Color.BLACK, blue)
 	G.box(parent, Vector3(0, 2.95, z), Vector3(3.03, 0.95, 13.22), Color.BLACK, light)
 	var top := G.cylinder(parent, Vector3(0, 3.68, z), 1.5, 13.2, roof)
@@ -94,7 +130,7 @@ static func _coach(parent: Node3D, z: float) -> void:
 	for side in [-1.0, 1.0]:
 		for j in range(8):
 			var wz: float = z - 4.2 + j * 1.2
-			G.box(parent, Vector3(side * 1.52, 2.95, wz), Vector3(0.02, 0.68, 0.86), Color.BLACK, glass)
+			G.box(parent, Vector3(side * 1.52, 2.95, wz), Vector3(0.02, 0.68, 0.86), Color.BLACK, pane)
 			for bar in [-0.14, 0.14]:
 				G.box(parent, Vector3(side * 1.54, 2.95 + bar, wz), Vector3(0.015, 0.025, 0.86), Color.BLACK, roof)
 		for dz in [-5.7, 5.7]:

@@ -22,15 +22,21 @@ static func build(root: Node3D) -> void:
 	_vegetation(root)
 	_villages(root)
 	_hills(root)
-	var bridge := Node3D.new()
-	root.add_child(bridge)
-	_bridge(bridge)
-	G.bake(bridge)
-	for i in range(Route.STATIONS.size()):
+	for x in [0.0, Route.UP_LINE_X]:
+		var bridge := Node3D.new()
+		bridge.position.x = x
+		root.add_child(bridge)
+		_bridge(bridge, x == 0.0)
+		G.bake(bridge)
+	for i in range(Route.ALL_STATIONS.size()):
+		var station: Dictionary = Route.ALL_STATIONS[i]
 		var node := Node3D.new()
+		node.position.x = Route.lateral(station["at"], station["branch"])
 		root.add_child(node)
-		_station(node, i)
+		_station(node, station)
 		G.bake(node)
+	_junction(root)
+	_hill_line(root)
 
 static func _end() -> float:
 	return Route.length() + AHEAD
@@ -45,11 +51,21 @@ static func _clear_of_station(x: float, z: float) -> bool:
 	for d in Route.CROSSINGS: # keep the roads clear too
 		if absf(z - (-d - FRONT)) < 7.0:
 			return false
-	for station in Route.STATIONS:
+	for station in Route.ALL_STATIONS:
 		var front: float = -station["at"] - FRONT
-		if x < 2.0 and x > -34.0 and z > front - 40.0 and z < front + 130.0:
+		var at_x: float = Route.lateral(station["at"], station["branch"])
+		if x < at_x + 2.0 and x > at_x - 34.0 and z > front - 40.0 and z < front + 130.0:
 			return false
 	return true
+
+## False where a tree or tuft would stand on one of the lines.
+static func _clear_of_lines(x: float, z: float, margin: float) -> bool:
+	var d: float = -z - FRONT
+	if absf(x - Route.UP_LINE_X) < margin:
+		return false
+	if d > Route.LOCAL_FROM - 150.0 and d < Route.LOCAL_TO + 100.0 and absf(x - Route.LOCAL_LINE_X) < margin:
+		return false
+	return not (d > Route.JUNCTION and d < Route.MERGED and absf(x - Route.lateral(d, 1)) < margin)
 
 static func _sky(root: Node3D) -> void:
 	var env := WorldEnvironment.new()
@@ -123,20 +139,86 @@ static func _ground(root: Node3D) -> void:
 		_slab(root, span[0], span[1], 0.0, -0.55, 900.0, 0.5, soil)
 
 static func _track(root: Node3D) -> void:
+	_straight(root, 0.0, BEHIND, -_end())
+	_straight(root, Route.UP_LINE_X, BEHIND, -_end())
+	_straight(root, Route.LOCAL_LINE_X, -Route.LOCAL_FROM + 150.0, -Route.LOCAL_TO - 60.0)
+
+static func _straight(root: Node3D, at_x: float, from_z: float, to_z: float) -> void:
 	var ballast: Material = G.surface(Color("4f4a43"), Color("a49d90"), 0.22, 3.0)
-	_slab(root, BEHIND, -_end(), 0.0, -0.1, 4.6, 0.45, ballast)
+	_slab(root, from_z, to_z, at_x, -0.1, 4.6, 0.45, ballast)
 	for x in [-0.85, 0.85]:
-		_slab(root, BEHIND, -_end(), x, 0.29, 0.09, 0.14, G.material(Color("55463c"), 0.6, 0.5))
-		_slab(root, BEHIND, -_end(), x, 0.37, 0.13, 0.04, G.material(Color("d3d8da"), 0.22, 0.9))
+		_slab(root, from_z, to_z, at_x + x, 0.29, 0.09, 0.14, G.material(Color("55463c"), 0.6, 0.5))
+		_slab(root, from_z, to_z, at_x + x, 0.37, 0.13, 0.04, G.material(Color("d3d8da"), 0.22, 0.9))
 	var tie := BoxMesh.new()
 	tie.size = Vector3(2.75, 0.13, 0.28)
-	var z: float = BEHIND
-	while z > -_end():
+	var z: float = from_z
+	while z > to_z:
 		var batch: Array = []
-		for i in range(320):
-			batch.append(Transform3D(Basis.IDENTITY, Vector3(0, 0.16, z - i * 0.65)))
+		var count: int = mini(320, ceili((z - to_z) / 0.65))
+		for i in range(count):
+			batch.append(Transform3D(Basis.IDENTITY, Vector3(at_x, 0.16, z - i * 0.65)))
 		G.scatter(root, tie, batch, G.material(Color("8a847a")), false)
 		z -= 320 * 0.65
+
+## The hill line, laid in short straight pieces along its curve.
+static func _junction(root: Node3D) -> void:
+	var ballast: Material = G.surface(Color("4f4a43"), Color("a49d90"), 0.22, 3.0)
+	var tie := BoxMesh.new()
+	tie.size = Vector3(2.75, 0.13, 0.28)
+	var d: float = Route.JUNCTION
+	while d < Route.MERGED:
+		var block := Node3D.new()
+		root.add_child(block)
+		var ties: Array = []
+		for i in range(20):
+			if d >= Route.MERGED:
+				break
+			var from := Vector3(Route.lateral(d, 1), 0, -d - FRONT)
+			var to := Vector3(Route.lateral(d + 10.0, 1), 0, -d - 10.0 - FRONT)
+			var piece := Node3D.new()
+			piece.position = (from + to) / 2.0
+			piece.rotation.y = atan2(from.x - to.x, from.z - to.z)
+			block.add_child(piece)
+			var run: float = from.distance_to(to) + 0.05
+			# Fractionally higher than the main line so the shared turnout does not flicker.
+			G.box(piece, Vector3(0, -0.095, 0), Vector3(4.6, 0.45, run), Color.WHITE, ballast)
+			for x in [-0.85, 0.85]:
+				G.box(piece, Vector3(x, 0.295, 0), Vector3(0.09, 0.14, run), Color.WHITE, G.material(Color("55463c"), 0.6, 0.5))
+				G.box(piece, Vector3(x, 0.375, 0), Vector3(0.13, 0.04, run), Color.WHITE, G.material(Color("d3d8da"), 0.22, 0.9))
+			for k in range(15):
+				var p: Vector3 = from.lerp(to, k / 15.0) + Vector3(0, 0.165, 0)
+				ties.append(Transform3D(Basis(Vector3.UP, piece.rotation.y), p))
+			d += 10.0
+		G.bake(block)
+		G.scatter(root, tie, ties, G.material(Color("8a847a")), false)
+	var board: float = -Route.JUNCTION - FRONT + 250.0
+	var post := Node3D.new()
+	root.add_child(post)
+	_board(post, Vector3(-5.0, 3.0, board), "KISHANPUR JN", 0.3)
+	_board(post, Vector3(-5.0, 1.8, board), "PAHADI < | > MAIN", 0.3)
+
+## Rocky hillsides along the hill line.
+static func _hill_line(root: Node3D) -> void:
+	var rock := SphereMesh.new()
+	rock.radius = 1.0
+	rock.height = 2.0
+	rock.radial_segments = 9
+	rock.rings = 5
+	var big: Array = []
+	var small: Array = []
+	var d: float = Route.DIVERGED
+	while d < Route.CONVERGE:
+		var z: float = -d - FRONT
+		var size := Vector3(rng.randf_range(12, 22), rng.randf_range(9, 20), rng.randf_range(20, 34))
+		big.append(Transform3D(Basis.IDENTITY.scaled(size), Vector3(Route.BRANCH_X - size.x - rng.randf_range(16, 30), -2, z)))
+		for i in range(4):
+			var s: float = rng.randf_range(0.4, 1.4)
+			var x: float = Route.BRANCH_X + (rng.randf_range(5, 10) if i % 2 == 0 else -rng.randf_range(5, 14))
+			if _clear_of_station(x, z - i * 9.0):
+				small.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s * 1.4, s, s)), Vector3(x, 0, z - i * 9.0)))
+		d += 45.0
+	G.scatter(root, rock, big, G.material(Color("5f7350"), 1.0))
+	G.scatter(root, rock, small, G.material(Color("85807a"), 1.0))
 
 static func _overhead_wires(root: Node3D) -> void:
 	var steel: Material = G.material(Color("9aa0a0"), 0.5, 0.6)
@@ -153,10 +235,17 @@ static func _overhead_wires(root: Node3D) -> void:
 			masts.append(Transform3D(Basis.IDENTITY, Vector3(3.6, 3.5, z)))
 			arms.append(Transform3D(Basis.IDENTITY, Vector3(1.8, 6.9, z)))
 			arms.append(Transform3D(Basis(Vector3.BACK, -0.45), Vector3(2.0, 6.15, z)))
+			arms.append(Transform3D(Basis.IDENTITY, Vector3(5.4, 6.9, z)))
+		var d: float = -z - FRONT
+		if d > Route.JUNCTION + 100.0 and d < Route.MERGED - 100.0:
+			var bx: float = Route.lateral(d, 1)
+			masts.append(Transform3D(Basis.IDENTITY, Vector3(bx + 3.6, 3.5, z)))
+			arms.append(Transform3D(Basis.IDENTITY, Vector3(bx + 1.8, 6.9, z)))
 		z -= 50.0
 	G.scatter(root, mast, masts, steel)
 	G.scatter(root, arm, arms, steel, false)
 	for y in [5.75, 6.85]:
+		_slab(root, BEHIND, -_end(), Route.UP_LINE_X, y, 0.025, 0.025, G.material(Color("3b3430"), 0.4, 0.7))
 		_slab(root, BEHIND, -_end(), 0.0, y, 0.025, 0.025, G.material(Color("3b3430"), 0.4, 0.7))
 
 static func _vegetation(root: Node3D) -> void:
@@ -180,23 +269,23 @@ static func _vegetation(root: Node3D) -> void:
 		var leaves: Array = [[], [], []]
 		for i in range(52):
 			var side: float = -1.0 if rng.randf() < 0.5 else 1.0
-			var x: float = side * (15.0 + pow(rng.randf(), 1.7) * 90.0)
+			var x: float = side * ((15.0 if side < 0.0 else 19.0) + pow(rng.randf(), 1.7) * 90.0)
 			var tz: float = z - rng.randf() * 200.0
-			if not _clear_of_river(tz) or not _clear_of_station(x, tz):
+			if not _clear_of_river(tz) or not _clear_of_station(x, tz) or not _clear_of_lines(x, tz, 7.0):
 				continue
 			var s: float = rng.randf_range(0.7, 1.35)
 			var basis := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * s)
 			trunks.append(Transform3D(basis, Vector3(x, 1.4 * s, tz)))
 			leaves[rng.randi() % 3].append(Transform3D(basis, Vector3(x, 4.3 * s, tz)))
-		G.scatter(root, trunk, trunks, G.material(Color("5b4330")))
+		G.scatter(root, trunk, trunks, G.material(Color("5b4330")), true, 650.0)
 		for k in range(3):
-			G.scatter(root, crowns[k][0], leaves[k], crowns[k][1])
+			G.scatter(root, crowns[k][0], leaves[k], crowns[k][1], true, 650.0)
 		var tufts: Array = []
 		for i in range(420):
 			var side: float = -1.0 if rng.randf() < 0.5 else 1.0
 			var x: float = side * (2.6 + pow(rng.randf(), 2.0) * 22.0)
 			var gz: float = z - rng.randf() * 200.0
-			if _clear_of_river(gz, 0.0) and _clear_of_station(x, gz):
+			if _clear_of_river(gz, 0.0) and _clear_of_station(x, gz) and _clear_of_lines(x, gz, 2.8):
 				tufts.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.5, 1.2)), Vector3(x, -0.3, gz)))
 		G.scatter(root, grass, tufts, G.foliage(Color("8a9a3c"), true), false, 330.0)
 		# A flowering mustard field on alternating sides.
@@ -204,8 +293,8 @@ static func _vegetation(root: Node3D) -> void:
 		var field_side: float = 1.0 if int(absf(z) / 200.0) % 2 == 0 else -1.0
 		for row in range(12):
 			for column in range(42):
-				var p := Vector3(field_side * (14.0 + row * 1.7), -0.32, z - 20.0 - column * 1.7)
-				if _clear_of_river(p.z) and _clear_of_station(p.x, p.z):
+				var p := Vector3(field_side * ((14.0 if field_side < 0.0 else 18.0) + row * 1.7), -0.32, z - 20.0 - column * 1.7)
+				if _clear_of_river(p.z) and _clear_of_station(p.x, p.z) and _clear_of_lines(p.x, p.z, 6.0):
 					field.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU), p))
 		G.scatter(root, mustard, field, G.foliage(Color("d9b81f"), true), false, 420.0)
 		z -= 200.0
@@ -230,12 +319,12 @@ static func _house(root: Node3D, pos: Vector3, yaw: float) -> void:
 		G.box(house, Vector3(x, 1.4, 2.27), Vector3(0.8, 0.8, 0.05), Color.WHITE, G.window())
 
 static func _villages(root: Node3D) -> void:
-	for d in [300.0, 1120.0, 1800.0, 2750.0, 3650.0, 4350.0]:
+	for d in [300.0, 1120.0, 1800.0, 2750.0, 3650.0, 4350.0, 5200.0, 7500.0, 9100.0, 10100.0]:
 		var village := Node3D.new()
 		root.add_child(village)
 		var side: float = -1.0 if int(d / 100.0) % 2 == 0 else 1.0
 		for i in range(9):
-			var p := Vector3(side * rng.randf_range(38, 75), 0, -d - (i / 3) * 14.0 - rng.randf() * 6.0)
+			var p := Vector3(side * rng.randf_range(40, 75), 0, -d - (i / 3) * 14.0 - rng.randf() * 6.0)
 			p.x += side * (i % 3) * 9.0
 			_house(village, p, -side * PI / 2.0 + rng.randf_range(-0.3, 0.3))
 		G.bake(village)
@@ -255,11 +344,12 @@ static func _hills(root: Node3D) -> void:
 		z -= 190.0
 	G.scatter(root, mesh, hills, G.material(Color("6d8069"), 1.0), false)
 
-static func _bridge(root: Node3D) -> void:
+static func _bridge(root: Node3D, with_water: bool) -> void:
 	var z0: float = _river_z()
 	var length: float = Route.BRIDGE_END - Route.BRIDGE_START
 	var water: Material = G.material(Color("3f7f8e"), 0.12, 0.35)
-	G.box(root, Vector3(0, -3.2, z0), Vector3(900, 0.2, length), Color.BLUE, water)
+	if with_water:
+		G.box(root, Vector3(0, -3.2, z0), Vector3(900, 0.2, length), Color.BLUE, water)
 	var steel: Material = G.material(Color("8d3b2b"), 0.55, 0.4)
 	var stone: Material = G.surface(Color("77726a"), Color("b5aea0"), 0.08, 5.0)
 	var bay: float = length / 15.0
@@ -325,8 +415,7 @@ static func _people(root: Node3D, front: float) -> void:
 		G.scatter(root, body, groups[k], G.material(clothes[k]))
 	G.scatter(root, head, heads, G.material(Color("a8714e")))
 
-static func _station(root: Node3D, index: int) -> void:
-	var station: Dictionary = Route.STATIONS[index]
+static func _station(root: Node3D, station: Dictionary) -> void:
 	var front: float = -station["at"] - FRONT # where the loco buffer should stop
 	var mid: float = front + 48.0
 	var paving: Material = G.surface(Color("8f857a"), Color("c4b9a8"), 0.12, 4.0)
@@ -350,7 +439,7 @@ static func _station(root: Node3D, index: int) -> void:
 		G.box(root, Vector3(-8.96, 1.9 if i == 3 else 2.4, z), Vector3(0.1, 2.9 if i == 3 else 1.7, 1.8), Color.WHITE, G.window())
 		G.box(root, Vector3(-8.9, 3.45, z), Vector3(0.3, 0.16, 2.2), Color("f4ead2"))
 	var clock := Label3D.new()
-	clock.text = station["name"] + " JUNCTION" if index == 2 else station["name"]
+	clock.text = station["name"] + " JUNCTION" if station["name"] == "DEVGARH" else station["name"]
 	clock.font_size = 90
 	clock.pixel_size = 0.01
 	clock.modulate = Color("4a1d12")
@@ -364,7 +453,7 @@ static func _station(root: Node3D, index: int) -> void:
 		G.box(root, Vector3(-3.4, 2.6, z), Vector3(0.1, 3.1, 0.1), Color("2b2b2b"))
 		G.box(root, Vector3(-3.4, 4.2, z), Vector3(0.45, 0.22, 0.45), Color.WHITE, G.lamp())
 	_people(root, front)
-	if index == 0:
+	if station["at"] == 0.0:
 		return
 	# Stop board and distance warnings on the driver's side.
 	G.box(root, Vector3(2.7, 1.6, front), Vector3(0.12, 3.2, 0.12), Color("202020"))

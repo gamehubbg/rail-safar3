@@ -49,17 +49,33 @@ var low_graphics: bool = false
 var time_button: Button
 var quality_button: Button
 var continue_button: Button
+# Level, route and the other trains.
+var level: int = 0
+var branch: int = 0
+var stations: Array = []
+var cars: Array = []
+var traffic: Traffic
+var hill_paid: bool = false
+var horn_timer: float = 0.0
+var level_buttons: Array = []
+var junction_row: HBoxContainer
+var junction_buttons: Array = []
+var controls_grid: GridContainer
 
 func _ready() -> void:
 	get_window().content_scale_size = Vector2i.ZERO
 	get_window().content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
 	RailWorld.build(self)
 	train = TrainController.new()
-	train.config = load("res://resources/default_train.tres")
+	level = clampi(SaveData.read("level", 0), 0, Route.LEVELS.size() - 1)
+	train.config = load(Route.LEVELS[level]["config"])
+	stations = Route.stops(level, branch)
 	add_child(train)
 	model = Node3D.new()
 	add_child(model)
-	TrainModel.build(model)
+	cars = TrainModel.build(model, level)
+	traffic = Traffic.new()
+	add_child(traffic)
 	headlight = SpotLight3D.new()
 	headlight.position = Vector3(0, 4.0, -8.0)
 	headlight.rotation_degrees.x = -4.0
@@ -103,6 +119,7 @@ func resize_ui() -> void:
 	var action: String = start_button.text
 	var paused: String = pause_button.text
 	var can_continue: bool = continue_button.visible
+	var can_pick: bool = level_buttons[0].get_parent().visible
 	canvas_layer.queue_free()
 	build_ui()
 	overlay.visible = was_open
@@ -111,6 +128,7 @@ func resize_ui() -> void:
 	start_button.text = action
 	pause_button.text = paused
 	continue_button.visible = can_continue
+	level_buttons[0].get_parent().visible = can_pick
 
 func button(text: String, callback: Callable, parent: Node) -> Button:
 	var b := Button.new()
@@ -198,11 +216,21 @@ func build_ui() -> void:
 	message.add_theme_constant_override("outline_size", 6)
 	message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	junction_row = HBoxContainer.new()
+	junction_row.add_theme_constant_override("separation", 12)
+	junction_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	junction_row.visible = false
+	layout.add_child(junction_row)
+	junction_buttons = [
+		button("", func(): choose_branch(1), junction_row),
+		button("", func(): choose_branch(0), junction_row),
+	]
 	var spacer := Control.new()
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layout.add_child(spacer)
 	var controls := GridContainer.new()
+	controls_grid = controls
 	controls.columns = 3 if compact else 6
 	controls.add_theme_constant_override("h_separation", 8)
 	controls.add_theme_constant_override("v_separation", 8)
@@ -226,27 +254,72 @@ func build_ui() -> void:
 	center.add_child(overlay)
 	overlay.custom_minimum_size.x = minf(600, view.x - 24)
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 8 if short_screen else 18)
+	box.add_theme_constant_override("separation", 6 if short_screen else 14)
 	overlay.add_child(box)
 	overlay_title = label(box, 20 if short_screen else (25 if compact else 34), Color("ffd766"))
 	overlay_text = label(box, 13 if short_screen else (15 if compact else 18))
 	overlay_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	continue_button = button("", continue_journey, box)
-	start_button = button("SAFAR SHURU KAREIN", start_journey, box)
+	var picker := HBoxContainer.new()
+	box.add_child(picker)
+	level_buttons = []
+	for i in range(Route.LEVELS.size()):
+		level_buttons.append(button(Route.LEVELS[i]["name"], set_level.bind(i), picker))
+	var actions := HBoxContainer.new()
+	box.add_child(actions)
+	continue_button = button("", continue_journey, actions)
+	start_button = button("SAFAR SHURU KAREIN", start_journey, actions)
+	start_button.add_theme_stylebox_override("normal", panel_style(Color(0.10, 0.45, 0.25, 0.95), 8))
 	refresh_buttons()
 	show_intro()
 
 func show_intro() -> void:
-	overlay_title.text = "RAIL SAFAR\nRampur se Chandan Nagar"
-	overlay_text.text = "Har station par engine ko laal STOP board par rokiye. Jitna sateek, utne zyada points.\nBoard se pehle 500 m, 250 m, 100 m ke nishaan milenge.\nPul par speed 50 km/h se kam rakhiye.\nLaal signal par rukiye. Phatak se pehle horn bajaiye.\n\nW/S: throttle  |  Space: brake  |  Shift+Space: tez brake\nH: horn  |  C: camera  |  P: pause  |  E: emergency\nN: din/raat  |  G: graphics"
-	var best: int = SaveData.read("best_score", 0)
+	overlay_title.text = "RAIL SAFAR  |  Rampur se Mahanagar"
+	overlay_text.text = "STOP board par rokiye, laal signal par rukiye, phatak se pehle horn bajaiye.\nKishanpur junction par raasta chuniye: A = pahadi line, D = main line.\nW/S throttle | Space brake | H horn | C camera | N din/raat | P pause"
+	var best: int = SaveData.read(best_key(), 0)
 	if best > 0:
-		overlay_text.text += "\nAapka best score: %d / %d" % [best, Route.max_score()]
+		overlay_text.text += "\n%s best score: %d" % [Route.LEVELS[level]["name"], best]
 	var saved: Variant = SaveData.read("checkpoint", null)
 	continue_button.visible = saved != null
 	if saved != null:
-		continue_button.text = "%s SE JAARI RAKHEIN" % Route.STATIONS[saved["next"] - 1]["name"]
+		var list: Array = Route.stops(saved.get("level", 0), saved.get("branch", 0))
+		continue_button.text = "%s SE JAARI" % list[saved_index(saved, list)]["name"]
 	start_button.text = "SAFAR SHURU KAREIN"
+	level_buttons[0].get_parent().visible = true
+	for i in range(level_buttons.size()):
+		level_buttons[i].add_theme_stylebox_override("normal", panel_style(Color(0.85, 0.55, 0.10, 0.95) if i == level else Color(0.10, 0.23, 0.28, 0.9), 8))
+
+## Index of the last station reached, found by distance so that old saves still work.
+func saved_index(saved: Dictionary, list: Array) -> int:
+	var index: int = 0
+	for i in range(list.size()):
+		if list[i]["at"] <= saved["distance"] + Route.STOP_WINDOW:
+			index = i
+	return index
+
+func best_key() -> String:
+	return "best_score" if level == 0 else "best_score_%d" % level
+
+func set_level(value: int, remember: bool = true) -> void:
+	if train.active:
+		return
+	if value != level:
+		level = value
+		train.config = load(Route.LEVELS[level]["config"])
+		for car in cars:
+			car[0].free()
+		cars = TrainModel.build(model, level)
+		stations = Route.stops(level, branch)
+		view_mode = -1
+	if remember:
+		SaveData.write("level", level)
+		show_intro()
+
+func choose_branch(value: int) -> void:
+	if not train.active or train.distance > Route.JUNCTION - 60.0 or value == branch:
+		return
+	branch = value
+	stations = Route.stops(level, branch)
+	say("Raasta set: %s" % ("PAHADI line (dheere, +%d bonus)" % Route.HILL_BONUS if branch == 1 else "MAIN line"), 3.0)
 
 func start_journey() -> void:
 	if finished:
@@ -259,22 +332,28 @@ func continue_journey() -> void:
 	var saved: Variant = SaveData.read("checkpoint", null)
 	if saved == null:
 		return
-	train.reset()
+	reset_state()
+	set_level(saved.get("level", 0), false)
+	branch = saved.get("branch", 0)
+	stations = Route.stops(level, branch)
 	train.distance = saved["distance"]
 	train.elapsed = saved["elapsed"]
 	previous_distance = train.distance
-	next_station = saved["next"]
+	next_station = saved_index(saved, stations) + 1
 	score = saved["score"]
-	finished = false
-	boarding = 0.0
-	view_mode = -1
-	reset_lineside()
+	hill_paid = train.distance > Route.MERGED
 	for i in range(Route.SIGNALS.size()):
 		signal_done[i] = Route.SIGNALS[i]["at"] <= train.distance
 	for i in range(Route.CROSSINGS.size()):
 		crossing_done[i] = Route.CROSSINGS[i] <= train.distance
+	traffic.reset(train.distance)
 	overlay.hide()
 	train.active = true
+
+func sight() -> float:
+	# Far enough to stop gently from the line speed.
+	var speed: float = Route.LEVELS[level]["limit"] / 3.6
+	return speed * speed / (2.0 * train.config.gentle_braking) + 200.0
 
 func reset_lineside() -> void:
 	signal_wait.clear()
@@ -282,9 +361,11 @@ func reset_lineside() -> void:
 	horn_done.clear()
 	crossing_done.clear()
 	for i in range(Route.SIGNALS.size()):
-		signal_wait.append(Route.SIGNALS[i]["wait"])
+		# Red lasts a little longer than the run in at line speed, so slowing down pays off.
+		var wait: float = sight() / (Route.LEVELS[level]["limit"] / 3.6) + 12.0
+		signal_wait.append(wait if Route.SIGNALS[i]["stop"] else 0.0)
 		signal_done.append(false)
-		lineside.set_aspect(i, Lineside.GREEN if Route.SIGNALS[i]["wait"] == 0.0 else Lineside.RED)
+		lineside.set_aspect(i, Lineside.RED if Route.SIGNALS[i]["stop"] else Lineside.GREEN)
 	for i in range(Route.CROSSINGS.size()):
 		horn_done.append(false)
 		crossing_done.append(false)
@@ -303,6 +384,7 @@ func next_signal() -> int:
 
 func sound_horn() -> void:
 	sound.horn.play()
+	horn_timer = 1.4
 	if not train.active:
 		return
 	for i in range(Route.CROSSINGS.size()):
@@ -314,7 +396,7 @@ func update_lineside(delta: float) -> void:
 	var i: int = next_signal()
 	if i >= 0:
 		var left: float = Route.SIGNALS[i]["at"] - train.distance
-		if left <= Route.SIGNAL_SIGHT:
+		if left <= sight():
 			signal_wait[i] = maxf(0.0, signal_wait[i] - delta)
 			lineside.set_aspect(i, aspect(i))
 		if left < 0.0:
@@ -326,8 +408,9 @@ func update_lineside(delta: float) -> void:
 	for k in range(Route.CROSSINGS.size()):
 		var left: float = Route.CROSSINGS[k] - train.distance
 		# Gates stay down until the whole train (about 100 m) has passed.
-		lineside.lowered[k] = left < 600.0 and left > -110.0
-		bell = bell or (left < 250.0 and left > -110.0)
+		var gone: float = -TrainModel.length(cars) - 20.0
+		lineside.lowered[k] = left < 700.0 and left > gone
+		bell = bell or (left < 250.0 and left > gone)
 		if left < 0.0 and not crossing_done[k]:
 			crossing_done[k] = true
 			if horn_done[k]:
@@ -337,6 +420,10 @@ func update_lineside(delta: float) -> void:
 				score = maxi(0, score - Route.HORN_PENALTY)
 				say("Phatak par horn nahi bajaya: -%d" % Route.HORN_PENALTY)
 	sound.ring(bell and train.active)
+	if branch == 1 and not hill_paid and train.distance > Route.MERGED:
+		hill_paid = true
+		score += Route.HILL_BONUS
+		say("Pahadi line paar: +%d bonus" % Route.HILL_BONUS)
 
 func apply_settings() -> void:
 	DayNight.apply(time_of_day, headlight)
@@ -370,7 +457,7 @@ func set_throttle(value: int) -> void:
 	if not train.active or train.emergency:
 		return
 	if boarding > 0.0 and value > 0:
-		say("Yatri chadh rahe hain, %d second rukiye" % ceili(boarding), 2.0)
+		say("Station par kaam chal raha hai, %d second rukiye" % ceili(boarding), 2.0)
 		return
 	train.set_notch(value)
 
@@ -387,6 +474,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			KEY_E: toggle_emergency()
 			KEY_C: cycle_camera()
 			KEY_H: sound_horn()
+			KEY_A, KEY_LEFT: choose_branch(1)
+			KEY_D, KEY_RIGHT: choose_branch(0)
 			KEY_N: cycle_time()
 			KEY_G: toggle_quality()
 			KEY_P: toggle_pause()
@@ -398,7 +487,10 @@ func _physics_process(delta: float) -> void:
 		train.set_brake(0)
 	previous_distance = train.distance
 	train.integrate(delta)
-	if not train.active:
+	horn_timer = maxf(0.0, horn_timer - delta)
+	if train.active:
+		traffic.step(delta, train.distance)
+	else:
 		sound.ring(false)
 	if train.active:
 		update_journey(delta)
@@ -413,10 +505,21 @@ func _physics_process(delta: float) -> void:
 func _process(delta: float) -> void:
 	# Draw the train between the last two physics steps so motion has no stutter.
 	var shown: float = lerpf(previous_distance, train.distance, Engine.get_physics_interpolation_fraction())
-	model.position.z = -shown
-	headlight.position.z = -shown - 8.0
+	place_train(shown)
 	update_camera(shown, delta)
 	lineside.animate(delta)
+
+## Where the locomotive or a coach at distance d sits: on the chosen line, turned along it.
+func track_pose(d: float) -> Transform3D:
+	var heading: float = atan2(Route.lateral(d - 5.0, branch) - Route.lateral(d + 5.0, branch), 10.0)
+	return Transform3D(Basis(Vector3.UP, heading), Vector3(Route.lateral(d, branch), 0, -d))
+
+func place_train(d: float) -> void:
+	for car in cars:
+		car[0].transform = track_pose(d - car[1])
+	var pose: Transform3D = track_pose(d)
+	headlight.position = pose * Vector3(0, 4.0, -8.0)
+	headlight.rotation = Vector3(deg_to_rad(-4.0), pose.basis.get_euler().y, 0)
 
 func update_journey(delta: float) -> void:
 	notice_time = maxf(0.0, notice_time - delta)
@@ -426,7 +529,7 @@ func update_journey(delta: float) -> void:
 			sound.chime.play()
 			say("Signal hara hai, chaliye!")
 	# Overspeed costs 5 points for every 3 seconds.
-	if train.speed * 3.6 > Route.speed_limit(train.distance) + 2:
+	if train.speed * 3.6 > Route.speed_limit(train.distance, level, branch, TrainModel.length(cars)) + 2:
 		overspeed_time += delta
 		if overspeed_time >= 3.0:
 			overspeed_time = 0.0
@@ -440,9 +543,9 @@ func update_journey(delta: float) -> void:
 	elif not train.emergency:
 		emergency_counted = false
 	update_lineside(delta)
-	if next_station >= Route.STATIONS.size():
+	if next_station >= stations.size():
 		return
-	var station: Dictionary = Route.STATIONS[next_station]
+	var station: Dictionary = stations[next_station]
 	var error: float = train.distance - station["at"]
 	if train.speed == 0.0 and train.throttle == 0 and absf(error) <= Route.STOP_WINDOW:
 		arrive(error)
@@ -455,16 +558,16 @@ func arrive(error: float) -> void:
 	score += points
 	var verdict: String = "Ekdum sateek!" if points == 100 else ("Bahut badhiya!" if points == 75 else "Theek hai")
 	var side: String = "aage" if error > 0 else "peechhe"
-	say("%s: %s  +%d  (%.1f m %s)" % [Route.STATIONS[next_station]["name"], verdict, points, absf(error), side], 6.0)
+	say("%s: %s  +%d  (%.1f m %s)" % [stations[next_station]["name"], verdict, points, absf(error), side], 6.0)
 	sound.chime.play()
 	boarding = Route.BOARDING_SECONDS
 	advance()
 	if not finished:
-		SaveData.write("checkpoint", {"next": next_station, "score": score, "distance": train.distance, "elapsed": train.elapsed})
+		SaveData.write("checkpoint", {"level": level, "branch": branch, "next": next_station, "score": score, "distance": train.distance, "elapsed": train.elapsed})
 
 func advance() -> void:
 	next_station += 1
-	if next_station >= Route.STATIONS.size():
+	if next_station >= stations.size():
 		finish()
 
 func finish() -> void:
@@ -472,13 +575,14 @@ func finish() -> void:
 	boarding = 0.0
 	train.active = false
 	train.speed = 0.0
-	var best: int = Route.max_score()
+	var best: int = Route.max_score(level, branch)
 	SaveData.write("checkpoint", null)
-	if score > SaveData.read("best_score", 0):
-		SaveData.write("best_score", score)
+	if score > SaveData.read(best_key(), 0):
+		SaveData.write(best_key(), score)
 		notice += "\nNaya best score!"
 	sound.ring(false)
 	continue_button.visible = false
+	level_buttons[0].get_parent().visible = false
 	overlay_title.text = "SAFAR POORA!"
 	overlay_text.text = "%s\n\nAapka score: %d / %d\nSamay: %02d:%02d" % [notice, score, best, int(train.elapsed) / 60, int(train.elapsed) % 60]
 	start_button.text = "DOBARA KHELEIN"
@@ -486,18 +590,18 @@ func finish() -> void:
 
 func update_hud() -> void:
 	var kmh: int = roundi(train.speed * 3.6)
-	var limit: int = Route.speed_limit(train.distance)
+	var limit: int = Route.speed_limit(train.distance, level, branch, TrainModel.length(cars))
 	var brake_name: String = "EMERGENCY" if train.emergency else ["-", "Brake", "Tez"][train.brake]
 	hud.text = "%d km/h   (limit %d)\nNotch %d/5  |  %s\nScore %d  |  %02d:%02d" % [kmh, limit, train.throttle, brake_name, score, int(train.elapsed) / 60, int(train.elapsed) % 60]
 	hud.add_theme_color_override("font_color", Color("ff8370") if kmh > limit + 2 else Color.WHITE)
 	progress.value = train.distance
 	var hint: String = ""
-	if next_station < Route.STATIONS.size():
-		var station: Dictionary = Route.STATIONS[next_station]
+	if next_station < stations.size():
+		var station: Dictionary = stations[next_station]
 		var left: float = station["at"] - train.distance
 		station_label.text = "Agla station: %s  |  %s" % [station["name"], ("%.0f m" % left) if absf(left) > 20.0 else ("%.1f m" % left)]
 		var i: int = next_signal()
-		if i >= 0 and Route.SIGNALS[i]["at"] - train.distance <= Route.SIGNAL_SIGHT:
+		if i >= 0 and Route.SIGNALS[i]["at"] - train.distance <= sight():
 			station_label.text += "\nSignal: %s  %.0f m" % [["LAAL", "PEELA", "HARA"][aspect(i)], Route.SIGNALS[i]["at"] - train.distance]
 		if kmh > limit + 2:
 			hint = "Speed zyada hai! Brake lagaiye"
@@ -505,28 +609,49 @@ func update_hud() -> void:
 			hint = signal_hint()
 		elif train.speed > 1.0 and left < train.stopping_distance(1) + 40.0 and left > 0.0:
 			hint = "Ab brake lagaiye!"
+		elif junction_open():
+			hint = "Aage Kishanpur junction: raasta chuniye"
 		elif crossing_hint() != "":
 			hint = crossing_hint()
 		elif train.speed < 1.0 and train.throttle == 0 and left < 200.0 and left > Route.STOP_WINDOW:
 			hint = "Thoda aur aage: ek notch de kar dheere chaliye"
-		elif train.distance < Route.BRIDGE_START and train.distance > Route.BRIDGE_START - 350.0:
-			hint = "Aage pul hai: speed %d se kam karein" % Route.BRIDGE_LIMIT
+		elif train.distance < Route.BRIDGE_START and train.distance > Route.BRIDGE_START - 600.0:
+			hint = "Aage pul hai: speed %d se kam karein" % Route.LEVELS[level]["bridge"]
 	message.text = notice if notice_time > 0.0 else hint
 	emergency_button.text = "RELEASE [E]\nrukne ke baad" if train.emergency else "EMERGENCY\n[E]"
+	junction_row.visible = junction_open()
+	if junction_row.visible:
+		junction_buttons[0].text = ("[ SET ]  " if branch == 1 else "") + "< PAHADI LINE [A]"
+		junction_buttons[1].text = ("[ SET ]  " if branch == 0 else "") + "MAIN LINE [D] >"
 	cab.visible = camera_mode == 0
 	if cab.visible:
+		var i: int = next_signal()
+		var in_sight: bool = i >= 0 and Route.SIGNALS[i]["at"] - train.distance <= sight()
+		cab.signal_aspect = aspect(i) if in_sight else -1
+		cab.signal_metres = Route.SIGNALS[i]["at"] - train.distance if in_sight else 0.0
+		if next_station < stations.size():
+			cab.next_name = stations[next_station]["name"]
+			cab.next_metres = maxf(0.0, stations[next_station]["at"] - train.distance)
 		cab.speed_kmh = train.speed * 3.6
 		cab.limit_kmh = limit
+		cab.dial_max = 140 if level == 1 else 120
 		cab.notch = train.throttle
 		cab.brake_level = 2 if train.emergency else train.brake
+		cab.brake_effort = clampf(train.brake_effort / train.config.emergency_braking, 0.0, 1.0)
+		cab.horn_on = horn_timer > 0.0
+		cab.night = time_of_day == 2
+		cab.bottom_inset = controls_grid.size.y + 16.0
 		cab.queue_redraw()
+
+func junction_open() -> bool:
+	return train.active and train.distance > Route.JUNCTION - 1500.0 and train.distance < Route.JUNCTION - 60.0
 
 func signal_hint() -> String:
 	var i: int = next_signal()
 	if i < 0 or aspect(i) != Lineside.RED:
 		return ""
 	var left: float = Route.SIGNALS[i]["at"] - train.distance
-	if left > Route.SIGNAL_SIGHT:
+	if left > sight():
 		return ""
 	if train.speed < 0.5 and left < 150.0:
 		return "Laal signal: hara hone tak rukiye"
@@ -569,8 +694,9 @@ func update_camera(distance: float = -1.0, delta: float = -1.0) -> void:
 		view_offset = view_offset.lerp(position_goal, blend)
 		view_target = view_target.lerp(look_goal, blend)
 	view_mode = camera_mode
-	camera.position = view_offset + Vector3(0, 0, z)
-	camera.look_at(view_target + Vector3(0, 0, z))
+	var pose: Transform3D = track_pose(-z)
+	camera.position = pose * view_offset
+	camera.look_at(pose * view_target)
 
 func cycle_camera() -> void:
 	camera_mode = (camera_mode + 1) % CAMERAS
@@ -585,22 +711,29 @@ func toggle_pause() -> void:
 		train.set_brake(0)
 		brake_touch = 0
 
-func reset_game() -> void:
+func reset_state() -> void:
 	train.reset()
+	branch = 0
+	stations = Route.stops(level, branch)
 	next_station = 1
 	score = 0
 	boarding = 0.0
 	finished = false
 	overspeed_time = 0.0
 	emergency_counted = false
+	hill_paid = false
 	notice = ""
 	notice_time = 0.0
 	brake_touch = 0
 	previous_distance = 0.0
 	view_mode = -1
 	reset_lineside()
+	traffic.reset(0.0)
 	sound.ring(false)
 	pause_button.text = "PAUSE [P]"
+
+func reset_game() -> void:
+	reset_state()
 	show_intro()
 	overlay.show()
 

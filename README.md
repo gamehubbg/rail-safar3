@@ -55,3 +55,10 @@ No downloaded art, music, models or textures are used.
 - Four colour-light signals (passing red: -50). Two level crossings (horn within 500 m: +25, otherwise -15). Maximum score is now 350.
 - N cycles day / evening / night. G switches HD / light graphics (light is the default on phones).
 - Best score, settings and the last station reached are saved in the browser.
+
+## Update: longer route, three trains, junction, traffic and a new cab
+
+- Route is 10.4 km from Rampur to Mahanagar. At Kishanpur Junction choose the main line or the hill line (A / D).
+- Levels: Passenger, Express (fewer stops, 120 km/h) and Goods (heavy, long braking, 70 km/h).
+- Oncoming trains on the second line and a local on a third line.
+- The cab view has three gauges, throttle and brake levers, a signal repeater and a next-station panel.

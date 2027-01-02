@@ -12,49 +12,27 @@ func _process(_delta: float) -> bool:
 	if frames < 3:
 		return false
 	assert(Route.stop_points(0) == 100 and Route.stop_points(-8) == 75 and Route.stop_points(20) == 50 and Route.stop_points(49) == 25 and Route.stop_points(51) == 0)
-	assert(Route.speed_limit(100) == 90 and Route.speed_limit(2300) == 50)
+	assert(Route.speed_limit(100) == 90 and Route.speed_limit(2300) == 50 and Route.speed_limit(6500, 0, 1) == 60)
+	assert(Route.stops(0, 0).size() == 7 and Route.stops(1, 1)[2]["name"] == "PAHADPUR")
 	game.set_physics_process(false)
 	SaveData.path = "user://test_save.cfg"
 	DirAccess.remove_absolute(SaveData.path)
-	game.start_journey()
 	var train = game.train
 	var step: float = 1.0 / 60.0
-	for station in range(1, Route.STATIONS.size()):
-		var guard: int = 0
-		while game.next_station == station and guard < 60000:
-			guard += 1
-			var left: float = Route.STATIONS[station]["at"] - train.distance
-			var kmh: float = train.speed * 3.6
-			var limit: int = Route.speed_limit(train.distance)
-			if Route.BRIDGE_START - train.distance > 0 and Route.BRIDGE_START - train.distance < 450:
-				limit = Route.BRIDGE_LIMIT
-			game.sound_horn() # whistles whenever asked; only counts inside the zone
-			var i: int = game.next_signal()
-			if i >= 0 and game.aspect(i) == Lineside.RED:
-				var gap: float = Route.SIGNALS[i]["at"] - train.distance - 30.0
-				if gap < left:
-					left = maxf(gap, 0.0)
-			# A simple driver: brake for the stop board, respect the limit, creep the last metres.
-			if train.speed > 0.5 and left <= train.stopping_distance(1) * 0.95 + 0.5:
-				train.set_brake(1)
-			elif kmh > limit - 3:
-				train.set_brake(1)
-			elif left > 2.0:
-				train.set_brake(0)
-				game.set_throttle(5 if left > 60 else 1)
-			else:
-				train.set_brake(2)
-			train.integrate(step)
-			game.update_journey(step)
-		print("station %d reached, score %d, stopped %.1f m from board, t=%.0fs" % [station, game.score, train.distance - Route.STATIONS[station]["at"], train.elapsed])
-		assert(game.next_station == station + 1, "Station was never reached")
-		while game.boarding > 0:
-			train.set_brake(0)
-			game.update_journey(step)
-	assert(game.finished and game.overlay.visible and game.score >= Route.max_score() - 75)
-	assert(SaveData.read("best_score", 0) == game.score and SaveData.read("checkpoint", null) == null)
+	# Every level, on both routes, with a driver that obeys signals and crossings.
+	for level in range(Route.LEVELS.size()):
+		for route in [0, 1]:
+			game.reset_game()
+			game.set_level(level)
+			game.start_journey()
+			_drive(route, step)
+			var best: int = Route.max_score(level, route)
+			print("%s route %d: score %d/%d, %.0f s" % [Route.LEVELS[level]["name"], route, game.score, best, train.elapsed])
+			assert(game.finished and game.branch == route and game.score >= best - 100, "Journey did not go as expected")
+	assert(SaveData.read("checkpoint", null) == null)
 	# Running a red signal and skipping the horn both cost points.
 	game.reset_game()
+	game.set_level(0)
 	game.start_journey()
 	game.score = 200
 	train.distance = Route.SIGNALS[0]["at"] + 1.0
@@ -63,15 +41,62 @@ func _process(_delta: float) -> bool:
 	train.distance = Route.CROSSINGS[0] + 1.0
 	game.update_lineside(step)
 	assert(game.score == 200 - Route.RED_PENALTY - Route.HORN_PENALTY)
-	# A station checkpoint can be resumed.
+	# The junction locks once the train is on it.
+	train.distance = Route.JUNCTION
+	game.choose_branch(1)
+	assert(game.branch == 0)
+	# Checkpoints resume, including one written by the previous version of the game.
 	SaveData.write("checkpoint", {"next": 2, "score": 120, "distance": 1400.0, "elapsed": 90.0})
 	game.reset_game()
 	assert(game.continue_button.visible)
 	game.continue_journey()
 	assert(game.next_station == 2 and game.score == 120 and train.distance == 1400.0 and game.next_signal() == 1 and train.active)
+	SaveData.write("checkpoint", {"level": 2, "branch": 1, "next": 5, "score": 300, "distance": 7000.0, "elapsed": 500.0})
+	game.reset_game()
+	game.continue_journey()
+	assert(game.level == 2 and game.stations[game.next_station]["name"] == "SHIVNAGAR")
+	game.place_train(6500.0)
+	assert(game.cars[0][0].position.x == Route.BRANCH_X)
 	game.reset_game()
 	DirAccess.remove_absolute(SaveData.path)
 	assert(game.score == 0 and game.next_station == 1 and train.distance == 0 and not game.finished)
-	print("PASS: full journey, scoring and reset. score check ok")
+	print("PASS: all levels and routes, penalties, junction lock, saves and reset")
 	quit(0)
 	return true
+
+func _drive(route: int, step: float) -> void:
+	var train = game.train
+	var total: int = 0
+	while not game.finished and total < 150000:
+		total += 1
+		if game.boarding > 0.0:
+			train.set_brake(0)
+			game.update_journey(step)
+			continue
+		game.choose_branch(route)
+		var target: Dictionary = game.stations[game.next_station]
+		var left: float = target["at"] - train.distance
+		var kmh: float = train.speed * 3.6
+		var length: float = TrainModel.length(game.cars)
+		var limit: int = Route.speed_limit(train.distance, game.level, route, length)
+		# Slow down ahead of restrictions.
+		for ahead in [150.0, 300.0, 450.0, 600.0]:
+			limit = mini(limit, Route.speed_limit(train.distance + ahead, game.level, route, length))
+		if game.crossing_hint() != "": # one blast per crossing
+			game.sound_horn()
+		var i: int = game.next_signal()
+		if i >= 0 and game.aspect(i) == Lineside.RED:
+			var gap: float = Route.SIGNALS[i]["at"] - train.distance - 30.0
+			if gap < left:
+				left = maxf(gap, 0.0)
+		if train.speed > 0.5 and left <= train.stopping_distance(1) * 0.95 + 0.5:
+			train.set_brake(2 if left < train.stopping_distance(1) * 0.8 else 1)
+		elif kmh > limit - 3:
+			train.set_brake(1)
+		elif left > 2.0:
+			train.set_brake(0)
+			game.set_throttle(5 if left > 60 else 1)
+		else:
+			train.set_brake(2)
+		train.integrate(step)
+		game.update_journey(step)

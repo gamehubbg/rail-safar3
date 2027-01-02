@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="TrainConfig" load_steps=2 format=3]
+[ext_resource type="Script" path="res://scripts/train_config.gd" id="1"]
+[resource]
+script = ExtResource("1")
+train_name = "Tez Express"
+maximum_speed = 36.1111
+traction_acceleration = 0.48
+rolling_resistance = 0.018
+speed_drag = 0.0003
+gentle_braking = 0.42
+firm_braking = 0.8
+emergency_braking = 1.2

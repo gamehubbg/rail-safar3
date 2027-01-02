@@ -20,7 +20,7 @@ func _process(_delta: float) -> bool:
 		game.camera_mode = s[2]
 		game.next_station = 1 if s[1] < 1400 else 2
 		game.overlay.visible = s[4]
-		game.model.position.z = -s[1]
+		game.place_train(s[1])
 		game.update_camera()
 		game.update_hud()
 	elif frames % 8 == 7:

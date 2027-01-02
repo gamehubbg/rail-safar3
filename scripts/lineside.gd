@@ -43,24 +43,27 @@ func _crossing(z: float) -> void:
 	var tar: Material = G.material(Color("34363a"), 0.95)
 	for side in [-1.0, 1.0]:
 		G.box(road, Vector3(side * 31.2, -0.22, 0), Vector3(57.6, 0.2, 7.0), Color.BLACK, tar)
+	# Planking between the other lines.
+	for x in [Route.UP_LINE_X, Route.LOCAL_LINE_X]:
+		G.box(road, Vector3(x, -0.1, 0), Vector3(1.4, 0.1, 7.0), Color.BLACK, tar)
 	G.box(road, Vector3(0, 0.17, 0), Vector3(4.8, 0.2, 7.0), Color.BLACK, tar)
 	# Waiting traffic on both sides: car, truck, tractor-sized blocks.
 	var paint: Array = [Color("d8432f"), Color("f0ece0"), Color("2b7a4b"), Color("2d62b3")]
 	for side in [-1.0, 1.0]:
 		for i in range(3):
-			var x: float = side * (8.5 + i * 5.2)
+			var x: float = side * ((8.5 if side < 0.0 else 19.5) + i * 5.2)
 			var lane: float = -1.7 * side
 			var height: float = 2.0 if i == 1 else 1.0
 			G.box(road, Vector3(x, 0.35 + height / 2.0, lane), Vector3(3.8, height, 1.8), paint[(i + int(side) + 1) % 4])
 			G.box(road, Vector3(x - side * 0.5, 0.65 + height, lane), Vector3(1.6, 0.7, 1.7), Color.WHITE, G.window())
 			for wx in [-1.2, 1.2]:
 				G.box(road, Vector3(x + wx, 0.25, lane), Vector3(0.7, 0.7, 2.0), Color("151515"))
-		G.box(road, Vector3(side * 5.0, 0.7, -3.9), Vector3(0.45, 1.6, 0.45), Color("e8e4d8"))
+		G.box(road, Vector3(-5.0 if side < 0.0 else 16.0, 0.7, -3.9), Vector3(0.45, 1.6, 0.45), Color("e8e4d8"))
 	G.bake(road)
 	var pair: Array = []
 	for side in [-1.0, 1.0]:
 		var pivot := Node3D.new()
-		pivot.position = Vector3(side * 5.0, 1.35, z - 3.9)
+		pivot.position = Vector3(-5.0 if side < 0.0 else 16.0, 1.35, z - 3.9)
 		add_child(pivot)
 		for i in range(8):
 			G.box(pivot, Vector3(0, 0, 0.5 + i), Vector3(0.16, 0.2, 1.0), Color("e0291e") if i % 2 == 0 else Color("f5f2ea"))
