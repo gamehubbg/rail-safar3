@@ -4,6 +4,7 @@ signal changed
 @export var config: TrainConfig
 var throttle: int = 0
 var brake: int = 0 # 0 released, 1 gentle, 2 firm
+var brake_effort: float = 0.0 # builds up gradually, like air pressure
 var emergency: bool = false
 var speed: float = 0.0
 var distance: float = 0.0
@@ -36,10 +37,15 @@ func integrate(delta: float) -> void:
 	if not active:
 		return
 	var force: float = config.traction_acceleration * throttle / 5.0
+	var wanted: float = 0.0
 	if emergency:
-		force = -config.emergency_braking
+		wanted = config.emergency_braking
 	elif brake > 0:
-		force = -config.gentle_braking if brake == 1 else -config.firm_braking
+		wanted = config.gentle_braking if brake == 1 else config.firm_braking
+	brake_effort = move_toward(brake_effort, wanted, (1.4 if wanted > brake_effort else 2.5) * delta)
+	if wanted > 0.0:
+		force = 0.0
+	force -= brake_effort
 	if speed > 0.0:
 		force -= config.rolling_resistance + config.speed_drag * speed
 	speed = clampf(speed + force * delta, 0.0, config.maximum_speed)
@@ -54,6 +60,7 @@ func reset() -> void:
 	throttle = 0
 	brake = 0
 	emergency = false
+	brake_effort = 0.0
 	speed = 0.0
 	distance = 0.0
 	elapsed = 0.0

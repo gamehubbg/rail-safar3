@@ -9,6 +9,10 @@ const AHEAD: float = 800.0
 
 static var rng := RandomNumberGenerator.new()
 
+static var env_ref: Environment
+static var sky_ref: ShaderMaterial
+static var sun_ref: DirectionalLight3D
+
 static func build(root: Node3D) -> void:
 	rng.seed = 2026
 	_sky(root)
@@ -18,9 +22,15 @@ static func build(root: Node3D) -> void:
 	_vegetation(root)
 	_villages(root)
 	_hills(root)
-	_bridge(root)
+	var bridge := Node3D.new()
+	root.add_child(bridge)
+	_bridge(bridge)
+	G.bake(bridge)
 	for i in range(Route.STATIONS.size()):
-		_station(root, i)
+		var node := Node3D.new()
+		root.add_child(node)
+		_station(node, i)
+		G.bake(node)
 
 static func _end() -> float:
 	return Route.length() + AHEAD
@@ -32,6 +42,9 @@ static func _clear_of_river(z: float, margin: float = 8.0) -> bool:
 	return absf(z - _river_z()) > (Route.BRIDGE_END - Route.BRIDGE_START) / 2.0 + margin
 
 static func _clear_of_station(x: float, z: float) -> bool:
+	for d in Route.CROSSINGS: # keep the roads clear too
+		if absf(z - (-d - FRONT)) < 7.0:
+			return false
 	for station in Route.STATIONS:
 		var front: float = -station["at"] - FRONT
 		if x < 2.0 and x > -34.0 and z > front - 40.0 and z < front + 130.0:
@@ -45,6 +58,10 @@ static func _sky(root: Node3D) -> void:
 	var shader := Shader.new()
 	shader.code = """
 shader_type sky;
+uniform vec3 top_color : source_color = vec3(0.27, 0.53, 0.80);
+uniform vec3 horizon_color : source_color = vec3(0.82, 0.85, 0.84);
+uniform vec3 cloud_color : source_color = vec3(0.97, 0.96, 0.94);
+uniform float stars = 0.0;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p) {
 	vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -52,14 +69,17 @@ float noise(vec2 p) {
 }
 void sky() {
 	float h = clamp(EYEDIR.y, 0.0, 1.0);
-	vec3 col = mix(vec3(0.82, 0.85, 0.84), vec3(0.27, 0.53, 0.80), pow(h, 0.55));
+	vec3 col = mix(horizon_color, top_color, pow(h, 0.55));
 	if (EYEDIR.y > 0.02) {
 		vec2 p = EYEDIR.xz / (EYEDIR.y + 0.12) * 1.6;
 		float n = noise(p) * 0.55 + noise(p * 2.3) * 0.28 + noise(p * 5.1) * 0.17;
-		col = mix(col, vec3(0.97, 0.96, 0.94), smoothstep(0.52, 0.80, n) * smoothstep(0.02, 0.18, EYEDIR.y));
+		col = mix(col, cloud_color, smoothstep(0.52, 0.80, n) * smoothstep(0.02, 0.18, EYEDIR.y));
 	}
 	float sun = max(dot(EYEDIR, LIGHT0_DIRECTION), 0.0);
 	col += vec3(1.0, 0.86, 0.6) * (pow(sun, 900.0) * 2.0 + pow(sun, 8.0) * 0.12);
+	if (EYEDIR.y > 0.05) {
+		col += vec3(stars * step(0.9965, hash(floor(EYEDIR.xz / (EYEDIR.y + 0.3) * 260.0))));
+	}
 	COLOR = col;
 }
 """
@@ -84,6 +104,9 @@ void sky() {
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 110
 	root.add_child(sun)
+	env_ref = environment
+	sky_ref = sky_material
+	sun_ref = sun
 
 static func _slab(root: Node3D, from_z: float, to_z: float, x: float, y: float, width: float, height: float, mat: Material) -> void:
 	# Long surfaces are cut into pieces so that culling and lighting stay accurate.
@@ -175,7 +198,7 @@ static func _vegetation(root: Node3D) -> void:
 			var gz: float = z - rng.randf() * 200.0
 			if _clear_of_river(gz, 0.0) and _clear_of_station(x, gz):
 				tufts.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.5, 1.2)), Vector3(x, -0.3, gz)))
-		G.scatter(root, grass, tufts, G.foliage(Color("8a9a3c"), true), false)
+		G.scatter(root, grass, tufts, G.foliage(Color("8a9a3c"), true), false, 330.0)
 		# A flowering mustard field on alternating sides.
 		var field: Array = []
 		var field_side: float = 1.0 if int(absf(z) / 200.0) % 2 == 0 else -1.0
@@ -184,7 +207,7 @@ static func _vegetation(root: Node3D) -> void:
 				var p := Vector3(field_side * (14.0 + row * 1.7), -0.32, z - 20.0 - column * 1.7)
 				if _clear_of_river(p.z) and _clear_of_station(p.x, p.z):
 					field.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU), p))
-		G.scatter(root, mustard, field, G.foliage(Color("d9b81f"), true), false)
+		G.scatter(root, mustard, field, G.foliage(Color("d9b81f"), true), false, 420.0)
 		z -= 200.0
 
 static func _house(root: Node3D, pos: Vector3, yaw: float) -> void:
@@ -204,15 +227,18 @@ static func _house(root: Node3D, pos: Vector3, yaw: float) -> void:
 		G.box(house, Vector3(0, height - 0.15, 0), Vector3(width + 0.3, 0.3, 4.8), Color("b9ab95"))
 	G.box(house, Vector3(0, 0.75, 2.27), Vector3(0.9, 2.1, 0.05), Color("5c3b25"))
 	for x in [-width * 0.3, width * 0.3]:
-		G.box(house, Vector3(x, 1.4, 2.27), Vector3(0.8, 0.8, 0.05), Color("2c4a5a"))
+		G.box(house, Vector3(x, 1.4, 2.27), Vector3(0.8, 0.8, 0.05), Color.WHITE, G.window())
 
 static func _villages(root: Node3D) -> void:
-	for d in [300.0, 1050.0, 1800.0, 2750.0, 3700.0, 4350.0]:
+	for d in [300.0, 1120.0, 1800.0, 2750.0, 3650.0, 4350.0]:
+		var village := Node3D.new()
+		root.add_child(village)
 		var side: float = -1.0 if int(d / 100.0) % 2 == 0 else 1.0
 		for i in range(9):
 			var p := Vector3(side * rng.randf_range(38, 75), 0, -d - (i / 3) * 14.0 - rng.randf() * 6.0)
 			p.x += side * (i % 3) * 9.0
-			_house(root, p, -side * PI / 2.0 + rng.randf_range(-0.3, 0.3))
+			_house(village, p, -side * PI / 2.0 + rng.randf_range(-0.3, 0.3))
+		G.bake(village)
 
 static func _hills(root: Node3D) -> void:
 	var mesh := SphereMesh.new()
@@ -321,7 +347,7 @@ static func _station(root: Node3D, index: int) -> void:
 	G.box(root, Vector3(-13.0, 7.35, mid), Vector3(5.6, 0.35, 9.6), Color("9c3f2e"))
 	for i in range(7):
 		var z: float = mid - 12.0 + i * 4.0
-		G.box(root, Vector3(-8.96, 1.9 if i == 3 else 2.4, z), Vector3(0.1, 2.9 if i == 3 else 1.7, 1.8), Color("3f6b73"))
+		G.box(root, Vector3(-8.96, 1.9 if i == 3 else 2.4, z), Vector3(0.1, 2.9 if i == 3 else 1.7, 1.8), Color.WHITE, G.window())
 		G.box(root, Vector3(-8.9, 3.45, z), Vector3(0.3, 0.16, 2.2), Color("f4ead2"))
 	var clock := Label3D.new()
 	clock.text = station["name"] + " JUNCTION" if index == 2 else station["name"]
@@ -333,6 +359,10 @@ static func _station(root: Node3D, index: int) -> void:
 	root.add_child(clock)
 	_board(root, Vector3(-5.2, 3.0, front + 3.0), station["name"], 0.45)
 	_board(root, Vector3(-5.2, 3.0, front + 100.0), station["name"], -0.45)
+	for i in range(6):
+		var z: float = front + 8.0 + i * 20.0
+		G.box(root, Vector3(-3.4, 2.6, z), Vector3(0.1, 3.1, 0.1), Color("2b2b2b"))
+		G.box(root, Vector3(-3.4, 4.2, z), Vector3(0.45, 0.22, 0.45), Color.WHITE, G.lamp())
 	_people(root, front)
 	if index == 0:
 		return

@@ -8,6 +8,20 @@ const STATIONS: Array = [
 	{"name": "DEVGARH", "at": 3200.0},
 	{"name": "CHANDAN NAGAR", "at": 4800.0},
 ]
+# Block signals: red for `wait` seconds after the train comes within SIGNAL_SIGHT.
+const SIGNALS: Array = [
+	{"at": 750.0, "wait": 75.0},
+	{"at": 2050.0, "wait": 0.0},
+	{"at": 2900.0, "wait": 55.0},
+	{"at": 4100.0, "wait": 75.0},
+]
+const SIGNAL_SIGHT: float = 800.0
+const YELLOW_SECONDS: float = 8.0
+const RED_PENALTY: int = 50
+const CROSSINGS: Array = [1000.0, 3750.0]
+const HORN_ZONE: float = 500.0
+const HORN_POINTS: int = 25
+const HORN_PENALTY: int = 15
 const BRIDGE_START: float = 2250.0
 const BRIDGE_END: float = 2400.0
 const LINE_LIMIT: int = 90
@@ -35,3 +49,6 @@ static func stop_points(error_metres: float) -> int:
 	if e <= STOP_WINDOW:
 		return 25
 	return 0
+
+static func max_score() -> int:
+	return (STATIONS.size() - 1) * 100 + CROSSINGS.size() * HORN_POINTS

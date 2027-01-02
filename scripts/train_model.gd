@@ -10,6 +10,7 @@ static func build(parent: Node3D) -> void:
 	_locomotive(parent)
 	for i in range(COACHES):
 		_coach(parent, 14.2 + i * PITCH)
+	G.bake(parent)
 
 static func _bogie(parent: Node3D, z: float, axles: int) -> void:
 	var dark: Material = G.material(Color("191c1e"), 0.6, 0.4)

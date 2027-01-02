@@ -17,9 +17,13 @@ static func material(color: Color, roughness: float = 0.85, metallic: float = 0.
 	return m
 
 static func glow(color: Color) -> StandardMaterial3D:
+	var key: String = "glow_" + color.to_html()
+	if material_cache.has(key):
+		return material_cache[key]
 	var m := StandardMaterial3D.new()
 	m.albedo_color = color
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material_cache[key] = m
 	return m
 
 ## Seamless noise texture tinted between two colours; world triplanar so it never stretches.
@@ -103,7 +107,7 @@ static func cylinder(parent: Node3D, pos: Vector3, radius: float, height: float,
 	mesh.rings = 1
 	return instance(parent, mesh, pos, mat)
 
-static func scatter(parent: Node3D, mesh: Mesh, transforms: Array, mat: Material = null, shadows: bool = true) -> void:
+static func scatter(parent: Node3D, mesh: Mesh, transforms: Array, mat: Material = null, shadows: bool = true, range_end: float = 0.0) -> void:
 	if transforms.is_empty():
 		return
 	var multi := MultiMesh.new()
@@ -114,6 +118,7 @@ static func scatter(parent: Node3D, mesh: Mesh, transforms: Array, mat: Material
 		multi.set_instance_transform(i, transforms[i])
 	var node := MultiMeshInstance3D.new()
 	node.multimesh = multi
+	node.visibility_range_end = range_end
 	if mat:
 		node.material_override = mat
 	if not shadows:
@@ -155,3 +160,46 @@ static func tuft(width: float, height: float) -> ArrayMesh:
 			st.set_uv(uvs[k])
 			st.add_vertex(corners[k])
 	return st.commit()
+
+## Joins every MeshInstance3D under `parent` into one mesh per material, to cut draw calls.
+static func bake(parent: Node3D) -> void:
+	var groups: Dictionary = {}
+	var originals: Array = []
+	_collect(parent, Transform3D.IDENTITY, groups, originals)
+	for node in originals:
+		node.free()
+	for key in groups:
+		var merged := MeshInstance3D.new()
+		merged.mesh = groups[key][0].commit()
+		merged.material_override = groups[key][1]
+		merged.cast_shadow = groups[key][2]
+		parent.add_child(merged)
+
+static func _collect(node: Node3D, xform: Transform3D, groups: Dictionary, originals: Array) -> void:
+	for child in node.get_children():
+		if not child is Node3D:
+			continue
+		var local: Transform3D = xform * child.transform
+		if child is MeshInstance3D:
+			var key: String = "%d_%d" % [child.material_override.get_instance_id(), child.cast_shadow]
+			if not groups.has(key):
+				groups[key] = [SurfaceTool.new(), child.material_override, child.cast_shadow]
+			groups[key][0].append_from(child.mesh, 0, local)
+			originals.append(child)
+		else:
+			_collect(child, local, groups, originals)
+
+## Lamp and window materials; DayNight switches their glow on after dark.
+static func lamp() -> StandardMaterial3D:
+	return _emitter("lamp", Color("d8d4c4"), Color("ffe7a0"))
+
+static func window() -> StandardMaterial3D:
+	return _emitter("window", Color("34586a"), Color("ffc45e"))
+
+static func _emitter(key: String, color: Color, light: Color) -> StandardMaterial3D:
+	if not material_cache.has(key):
+		var m := StandardMaterial3D.new()
+		m.albedo_color = color
+		m.emission = light
+		material_cache[key] = m
+	return material_cache[key]

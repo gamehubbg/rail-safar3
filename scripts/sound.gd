@@ -7,6 +7,7 @@ var engine: AudioStreamPlayer
 var horn: AudioStreamPlayer
 var clack: AudioStreamPlayer
 var chime: AudioStreamPlayer
+var bell: AudioStreamPlayer
 var travelled: float = 0.0
 
 func _ready() -> void:
@@ -66,3 +67,12 @@ func update(train: TrainController, delta: float) -> void:
 		travelled = 0.0
 		clack.pitch_scale = 0.85 + train.speed * 0.01
 		clack.play()
+
+func ring(on: bool) -> void:
+	if bell == null:
+		bell = _player(_wave(0.5, func(t: float) -> float:
+			return (sin(TAU * 880.0 * t) + sin(TAU * 1320.0 * t) * 0.5) * exp(-t * 9.0) * 0.4, true), -14.0)
+	if on and not bell.playing:
+		bell.play()
+	elif not on and bell.playing:
+		bell.stop()

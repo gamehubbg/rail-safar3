@@ -48,3 +48,10 @@ No downloaded art, music, models or textures are used.
 | Sky, lighting | Sky shader and lights in `world.gd` | Project settings: MIT; engine: MIT |
 | Godot runtime / default font | Godot Engine 4.4.1 | Godot MIT; default Noto Sans font SIL OFL 1.1; see https://godotengine.org/license/ and https://github.com/godotengine/godot/blob/4.4.1-stable/COPYRIGHT.txt |
 
+
+## Update: smoothness, signals, phatak, din/raat, save
+
+- Motion is interpolated between physics steps; static meshes are merged by material; distant grass is culled.
+- Four colour-light signals (passing red: -50). Two level crossings (horn within 500 m: +25, otherwise -15). Maximum score is now 350.
+- N cycles day / evening / night. G switches HD / light graphics (light is the default on phones).
+- Best score, settings and the last station reached are saved in the browser.
