@@ -62,3 +62,9 @@ No downloaded art, music, models or textures are used.
 - Levels: Passenger, Express (fewer stops, 120 km/h) and Goods (heavy, long braking, 70 km/h).
 - Oncoming trains on the second line and a local on a third line.
 - The cab view has three gauges, throttle and brake levers, a signal repeater and a next-station panel.
+
+## Update: station life, sounds and obstacles
+
+- Passengers get off and on at stops, and a guard waves a green flag to send the train off.
+- New engine and horn sounds, a bridge rumble and the sound of trains passing. Everything is still generated in code.
+- Three times a journey a cow or a tractor is on the line. Sound the horn (+20); the tractor is slow, so brake too. Reaching it costs 75.

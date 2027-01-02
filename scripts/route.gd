@@ -82,7 +82,7 @@ static func speed_limit(distance: float, level: int = 0, branch: int = 0, train_
 
 static func max_score(level: int = 0, branch: int = 0) -> int:
 	var bonus: int = HILL_BONUS if branch == 1 else 0
-	return (stops(level, branch).size() - 1) * 100 + CROSSINGS.size() * HORN_POINTS + bonus
+	return (stops(level, branch).size() - 1) * 100 + CROSSINGS.size() * HORN_POINTS + Obstacles.PER_JOURNEY * Obstacles.CLEAR_POINTS + bonus
 
 static func stop_points(error_metres: float) -> int:
 	var e: float = absf(error_metres)

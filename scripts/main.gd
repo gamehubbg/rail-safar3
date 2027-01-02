@@ -55,6 +55,8 @@ var branch: int = 0
 var stations: Array = []
 var cars: Array = []
 var traffic: Traffic
+var obstacles: Obstacles
+var life: StationLife
 var hill_paid: bool = false
 var horn_timer: float = 0.0
 var level_buttons: Array = []
@@ -76,6 +78,11 @@ func _ready() -> void:
 	cars = TrainModel.build(model, level)
 	traffic = Traffic.new()
 	add_child(traffic)
+	obstacles = Obstacles.new()
+	add_child(obstacles)
+	obstacles.reset()
+	life = StationLife.new()
+	add_child(life)
 	headlight = SpotLight3D.new()
 	headlight.position = Vector3(0, 4.0, -8.0)
 	headlight.rotation_degrees.x = -4.0
@@ -327,6 +334,13 @@ func start_journey() -> void:
 	SaveData.write("checkpoint", null)
 	overlay.hide()
 	train.active = true
+	show_departure()
+
+## The guard waves the train off from the station it is standing in.
+func show_departure() -> void:
+	var at: Dictionary = stations[next_station - 1]
+	life.post_guard(Route.lateral(at["at"], at["branch"]), train.distance)
+	life.wave(train.distance)
 
 func continue_journey() -> void:
 	var saved: Variant = SaveData.read("checkpoint", null)
@@ -347,8 +361,10 @@ func continue_journey() -> void:
 	for i in range(Route.CROSSINGS.size()):
 		crossing_done[i] = Route.CROSSINGS[i] <= train.distance
 	traffic.reset(train.distance)
+	obstacles.skip_before(train.distance + 100.0)
 	overlay.hide()
 	train.active = true
+	show_departure()
 
 func sight() -> float:
 	# Far enough to stop gently from the line speed.
@@ -384,13 +400,51 @@ func next_signal() -> int:
 
 func sound_horn() -> void:
 	sound.horn.play()
-	horn_timer = 1.4
+	horn_timer = 1.6
 	if not train.active:
 		return
+	obstacles.horn(sight_obstacle(), line_speed())
 	for i in range(Route.CROSSINGS.size()):
 		var left: float = Route.CROSSINGS[i] - train.distance
 		if left > 0.0 and left <= Route.HORN_ZONE:
 			horn_done[i] = true
+
+func line_speed() -> float:
+	return Route.LEVELS[level]["limit"] / 3.6
+
+## Far enough ahead to stop with the firm brake from line speed.
+func sight_obstacle() -> float:
+	return line_speed() * line_speed() / (2.0 * train.config.firm_braking) + 200.0
+
+func update_obstacles(delta: float) -> void:
+	# A new warning waits until the train is ready to leave the station.
+	if boarding > 0.0 and obstacles.current().is_empty():
+		return
+	match obstacles.update(delta, train.distance, sight_obstacle(), branch):
+		"appeared":
+			if obstacles.current()["kind"] == Obstacles.COW:
+				sound.moo.play()
+		"cleared":
+			score += Obstacles.CLEAR_POINTS
+			say("Patri saaf: +%d" % Obstacles.CLEAR_POINTS)
+		"hit":
+			# The train is halted just short of it; nothing is hurt.
+			train.speed = 0.0
+			train.throttle = 0
+			score = maxi(0, score - Obstacles.HIT_PENALTY)
+			say("Train achanak rokni padi! -%d points" % Obstacles.HIT_PENALTY)
+
+func obstacle_hint() -> String:
+	var item: Dictionary = obstacles.current()
+	if item.is_empty():
+		return ""
+	var name: String = Obstacles.title(item["kind"])
+	var left: float = item["at"] - train.distance
+	if item["left"] < 0.0:
+		return "Patri par %s, %.0f m! Horn bajaiye [H]%s" % [name, left, " aur brake lagaiye" if item["kind"] == Obstacles.TRACTOR else ""]
+	if item["kind"] == Obstacles.TRACTOR:
+		return "%s hat raha hai, %.0f m: brake lagaiye!" % [name, left]
+	return "%s hat rahi hai..." % name
 
 func update_lineside(delta: float) -> void:
 	var i: int = next_signal()
@@ -495,6 +549,12 @@ func _physics_process(delta: float) -> void:
 	if train.active:
 		update_journey(delta)
 	sound.update(train, delta)
+	if train.active:
+		var length: float = TrainModel.length(cars)
+		var on_bridge: bool = train.distance > Route.BRIDGE_START and train.distance < Route.BRIDGE_END + length
+		sound.ambience(train.speed, on_bridge, traffic.nearness(train.distance, length))
+		if traffic.approaching(train.distance):
+			sound.far_horn.play()
 	update_hud()
 	telemetry_timer += delta
 	if OS.has_feature("web") and telemetry_timer > 0.25:
@@ -508,6 +568,8 @@ func _process(delta: float) -> void:
 	place_train(shown)
 	update_camera(shown, delta)
 	lineside.animate(delta)
+	if train.active:
+		life.animate(delta, train.distance)
 	lineside.scale_halos(camera.global_position)
 
 ## Where the locomotive or a coach at distance d sits: on the chosen line, turned along it.
@@ -528,7 +590,8 @@ func update_journey(delta: float) -> void:
 		boarding = maxf(0.0, boarding - delta)
 		if boarding == 0.0:
 			sound.chime.play()
-			say("Signal hara hai, chaliye!")
+			life.wave(train.distance)
+			say("Guard ne hari jhandi dikhai, chaliye!")
 	# Overspeed costs 5 points for every 3 seconds.
 	if train.speed * 3.6 > Route.speed_limit(train.distance, level, branch, TrainModel.length(cars)) + 2:
 		overspeed_time += delta
@@ -544,6 +607,7 @@ func update_journey(delta: float) -> void:
 	elif not train.emergency:
 		emergency_counted = false
 	update_lineside(delta)
+	update_obstacles(delta)
 	if next_station >= stations.size():
 		return
 	var station: Dictionary = stations[next_station]
@@ -562,6 +626,8 @@ func arrive(error: float) -> void:
 	say("%s: %s  +%d  (%.1f m %s)" % [stations[next_station]["name"], verdict, points, absf(error), side], 6.0)
 	sound.chime.play()
 	boarding = Route.BOARDING_SECONDS
+	var here: Dictionary = stations[next_station]
+	life.board(Route.lateral(here["at"], here["branch"]), train.distance, cars.map(func(c): return c[1]), level != 2)
 	advance()
 	if not finished:
 		SaveData.write("checkpoint", {"level": level, "branch": branch, "next": next_station, "score": score, "distance": train.distance, "elapsed": train.elapsed})
@@ -604,7 +670,9 @@ func update_hud() -> void:
 		var i: int = next_signal()
 		if i >= 0 and Route.SIGNALS[i]["at"] - train.distance <= sight():
 			station_label.text += "\nSignal: %s  %.0f m" % [["LAAL", "PEELA", "HARA"][aspect(i)], Route.SIGNALS[i]["at"] - train.distance]
-		if kmh > limit + 2:
+		if obstacle_hint() != "":
+			hint = obstacle_hint()
+		elif kmh > limit + 2:
 			hint = "Speed zyada hai! Brake lagaiye"
 		elif signal_hint() != "":
 			hint = signal_hint()
@@ -618,7 +686,7 @@ func update_hud() -> void:
 			hint = "Thoda aur aage: ek notch de kar dheere chaliye"
 		elif train.distance < Route.BRIDGE_START and train.distance > Route.BRIDGE_START - 600.0:
 			hint = "Aage pul hai: speed %d se kam karein" % Route.LEVELS[level]["bridge"]
-	message.text = notice if notice_time > 0.0 else hint
+	message.text = notice if notice_time > 0.0 and obstacles.current().is_empty() else hint
 	emergency_button.text = "RELEASE [E]\nrukne ke baad" if train.emergency else "EMERGENCY\n[E]"
 	junction_row.visible = junction_open()
 	if junction_row.visible:
@@ -726,6 +794,8 @@ func reset_state() -> void:
 	view_mode = -1
 	reset_lineside()
 	traffic.reset(0.0)
+	obstacles.reset()
+	life.reset()
 	sound.ring(false)
 	pause_button.text = "PAUSE [P]"
 

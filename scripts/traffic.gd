@@ -35,6 +35,31 @@ func step(delta: float, player: float) -> void:
 		local["d"] = minf(local["d"] + LOCAL_SPEED * delta, Route.LOCAL_TO)
 	place(player)
 
+## 0 when no other train is close, 1 when one is alongside. length is the player's train.
+func nearness(player: float, length: float) -> float:
+	var best: float = 0.0
+	for i in range(trains.size()):
+		var other: float = trains[i]["d"]
+		var gap: float = maxf(0.0, maxf(other - player, player - length - other - TrainModel.length(trains[i]["cars"])))
+		best = maxf(best, 1.0 - gap / 120.0)
+	var tail: float = local["d"] - TrainModel.length(local["cars"])
+	if local["node"].visible:
+		var gap: float = maxf(0.0, maxf(tail - player, player - length - local["d"]))
+		best = maxf(best, 0.6 * (1.0 - gap / 80.0))
+	return best
+
+## True once for each oncoming train as it comes close, so that it can whistle.
+func approaching(player: float) -> bool:
+	var result: bool = false
+	for train in trains:
+		var ahead: float = train["d"] - player
+		if ahead > 0.0 and ahead < 220.0 and not train.get("whistled", false):
+			train["whistled"] = true
+			result = true
+		elif ahead > 500.0:
+			train["whistled"] = false
+	return result
+
 func place(player: float) -> void:
 	for train in trains:
 		var near: bool = absf(train["d"] - player) < 900.0

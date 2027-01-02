@@ -41,6 +41,21 @@ func _process(_delta: float) -> bool:
 	train.distance = Route.CROSSINGS[0] + 1.0
 	game.update_lineside(step)
 	assert(game.score == 200 - Route.RED_PENALTY - Route.HORN_PENALTY)
+	# An obstacle left on the line stops the train and costs points; the horn clears a cow.
+	game.reset_game()
+	game.start_journey()
+	game.obstacles.items = [{"at": 500.0, "kind": Obstacles.TRACTOR, "state": 0, "left": -1.0}, {"at": 900.0, "kind": Obstacles.COW, "state": 0, "left": -1.0}]
+	game.score = 200
+	train.speed = 20.0
+	game.update_obstacles(step)
+	train.distance = 496.0
+	game.update_obstacles(step)
+	assert(game.score == 200 - Obstacles.HIT_PENALTY and train.speed == 0.0)
+	game.update_obstacles(step)
+	game.sound_horn()
+	for i in range(300):
+		game.update_obstacles(step)
+	assert(game.score == 200 - Obstacles.HIT_PENALTY + Obstacles.CLEAR_POINTS and game.obstacles.current().is_empty())
 	# The junction locks once the train is on it.
 	train.distance = Route.JUNCTION
 	game.choose_branch(1)
@@ -89,6 +104,11 @@ func _drive(route: int, step: float) -> void:
 			var gap: float = Route.SIGNALS[i]["at"] - train.distance - 30.0
 			if gap < left:
 				left = maxf(gap, 0.0)
+		var block: Dictionary = game.obstacles.current()
+		if not block.is_empty():
+			if block["left"] < 0.0:
+				game.sound_horn()
+			left = minf(left, maxf(block["at"] - train.distance - 30.0, 0.0))
 		if train.speed > 0.5 and left <= train.stopping_distance(1) * 0.95 + 0.5:
 			train.set_brake(2 if left < train.stopping_distance(1) * 0.8 else 1)
 		elif kmh > limit - 3:
